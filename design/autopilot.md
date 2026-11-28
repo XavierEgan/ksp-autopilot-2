@@ -38,6 +38,12 @@ classDiagram
 
         +max_gs: float
         +min_gs: float
+
+        + max_bank: float
+
+        + max_pitch: float
+        + min_pitch: float
+
     }
 
     class WaypointCompletionReport {
