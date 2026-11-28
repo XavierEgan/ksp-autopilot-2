@@ -2,9 +2,9 @@ The control layers should be split up
 
 First layer:
 inner most control
- - pitch
- - roll
- - yaw
+ - pitch_rate
+ - roll_rate
+ - yaw_damper
  - thrust
 
 Second layer:
@@ -54,18 +54,30 @@ classDiagram
         +velocity: bool
     }
 
+    class DesiredState {
+        <<dataclass>>
+        pitch_rate: float
+        roll_rate: float
+
+    }
+
     class Controller {
-        
+        <<abstract>>
+        -logger: Logger
+        -setpoint: float
     }
 
     class Layer {
-
+        -controllers: List[Controller]
+        -logger: Logger
+        +update(telemetry: Telemetry)
     }
 
     class AutoPilot {
         -aircraft: Aircraft
         -waypoint: Waypoint
         -layers: list[Layer]
+        -logger: Logger
         +set_waypoint() void
         +at_waypoint() WaypointCompletionReport
         +update(telemetry: Telemetry)
@@ -76,3 +88,30 @@ classDiagram
     WaypointCompletionReport *-- AutoPilot
 
 ```
+
+## Appendix:
+### Problem 1:
+Problem: IDK how to pass output from the prevous layer into the input of the next layer cleanly
+I would idealy like the number of things in each layer easily
+
+solution 1: write output from previous layer intto dict and pass it to next layer
+ - Pros:
+    - Easy to write
+ - Cons: 
+    - Easy for keys to get mixed up and hard to change
+
+solution 2: put a setpoint on each Controller and make the layers set them automatically
+ - Pros:
+    - not much lol
+ - Cons:
+    - everything becomes dependant on everything else
+    - harder to set up
+
+solution 3: make a DesiredState class with fields for like pitch rate, yaw rate, thrust etc
+ - Pros:
+    - Everything has an explicit type
+    - Everything is in one place which is easy to log
+ - Cons:
+    - classes need to keep up with it if any changes are made
+
+Solution 3 is the best
