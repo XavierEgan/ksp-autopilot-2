@@ -1,18 +1,16 @@
 The control layers should be split up
 
 First layer:
-inner most control
  - pitch_rate
  - roll_rate
  - yaw_damper
 
 Second layer:
-controls the setpoint of the first layer
  - pitch_angle
  - bank_angle
 
 Third layer:
-controls the setpoint of the first layer
+
  - TECS (directly sets thrust)
  - heading
 
@@ -42,20 +40,22 @@ classDiagram
         -min_gs
     }
 
-    class Waypoint {
-        <<dataclass>>
-        +latitude: float
-        +longitude: float
-        +altitude: float
-        +velocity: float
-    }
-
     class WaypointCompletionReport {
         <<dataclass>>
         +latitude: bool
         +longitude: bool
         +altitude: bool
         +velocity: bool
+    }
+
+    class Waypoint {
+        <<dataclass>>
+        +latitude: float
+        +longitude: float
+        +altitude: float
+        +velocity: float
+
+        +at_waypoint() WaypointCompletionReport
     }
 
     class DesiredState {
@@ -88,13 +88,16 @@ classDiagram
         -layers: list[Layer]
         -logger: Logger
         +set_waypoint() void
-        +at_waypoint() WaypointCompletionReport
         +update(telemetry: Telemetry)
     }
     
-    Aircraft *-- AutoPilot
-    Waypoint *-- AutoPilot
-    WaypointCompletionReport *-- AutoPilot
+    AutoPilot *-- Layer
+    AutoPilot o-- Aircraft
+    AutoPilot o-- Waypoint
+    Aircraft *-- AircraftConstraints
+    Layer *-- Controller
+    DesiredState <.. AutoPilot : creates
+    Waypoint ..> WaypointCompletionReport
 
 ```
 
