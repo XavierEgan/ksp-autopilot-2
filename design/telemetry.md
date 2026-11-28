@@ -62,8 +62,7 @@ classDiagram
     }
 
     class KRPCTelemetryProvider {
-        -conn: Client
-        -vessel: Vessel
+        -aircraft: Aircraft
         -gravity: float
         -gear_height: float
         -tas_derivative: Derivative

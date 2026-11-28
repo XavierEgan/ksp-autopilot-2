@@ -10,7 +10,6 @@ Second layer:
  - bank_angle
 
 Third layer:
-
  - TECS (directly sets thrust)
  - heading
 
@@ -19,7 +18,7 @@ each layer can strictly only acccess the layer below and above itself. Each cont
 flowchart 
     KRPC_Plane_Control <--> First_Layer
     First_Layer <--[sets]--> SecondLayer
-    SecondLayer <--> AutoPilot
+    SecondLayer <--[sets]--> AutoPilot
 
 ```
 
@@ -32,12 +31,13 @@ classDiagram
     }
 
     class AircraftConstraints {
-        -min_speed
-        -max_speed
-        -stall_speed
+        <<dataclass>>
+        +min_speed: float
+        +max_speed: float
+        +stall_speed: float
 
-        -max_gs
-        -min_gs
+        +max_gs: float
+        +min_gs: float
     }
 
     class WaypointCompletionReport {
@@ -55,31 +55,31 @@ classDiagram
         +altitude: float
         +velocity: float
 
-        +at_waypoint() WaypointCompletionReport
+        +at_waypoint(telemetry: TelemetryFrame) WaypointCompletionReport
     }
 
     class DesiredState {
         <<dataclass>>
-        pitch_rate: float
-        roll_rate: float
-        pitch_angle: float
-        bank_angle: float
-        tecs: float
-        heading: float
+        +pitch_rate: float
+        +roll_rate: float
+        +pitch_angle: float
+        +bank_angle: float
+        +altitude: float
+        +speed: float
+        +heading: float
     }
 
     class Controller {
         <<abstract>>
         -logger: Logger
-        -setpoint: float
 
-        +update(telemetry: Telemetry, desired_state: DesiredState)
+        +update(telemetry: TelemetryFrame, desired_state: DesiredState)*
     }
 
     class Layer {
         -controllers: List[Controller]
         -logger: Logger
-        +update(telemetry: Telemetry, desired_state: DesiredState)
+        +update(telemetry: TelemetryFrame, desired_state: DesiredState)
     }
 
     class AutoPilot {
@@ -87,18 +87,18 @@ classDiagram
         -waypoint: Waypoint
         -layers: list[Layer]
         -logger: Logger
-        +set_waypoint() void
-        +update(telemetry: Telemetry)
+        +set_waypoint(waypoint: Waypoint) void
+        +update(telemetry: TelemetryFrame)
     }
-    
+
     AutoPilot *-- Layer
     AutoPilot o-- Aircraft
     AutoPilot o-- Waypoint
     Aircraft *-- AircraftConstraints
     Layer *-- Controller
     DesiredState <.. AutoPilot : creates
-    Waypoint ..> WaypointCompletionReport
-
+    Controller ..> DesiredState : reads/writes
+    Waypoint ..> WaypointCompletionReport : returns
 ```
 
 ## Appendix:
