@@ -5,14 +5,18 @@ inner most control
  - pitch_rate
  - roll_rate
  - yaw_damper
- - thrust
 
 Second layer:
 controls the setpoint of the first layer
- - altitude
- - TECS
+ - pitch_angle
+ - bank_angle
 
-each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another).
+Third layer:
+controls the setpoint of the first layer
+ - TECS (directly sets thrust)
+ - heading
+
+each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
 ```mermaid
 flowchart 
     KRPC_Plane_Control <--> First_Layer
@@ -58,19 +62,24 @@ classDiagram
         <<dataclass>>
         pitch_rate: float
         roll_rate: float
-
+        pitch_angle: float
+        bank_angle: float
+        tecs: float
+        heading: float
     }
 
     class Controller {
         <<abstract>>
         -logger: Logger
         -setpoint: float
+
+        +update(telemetry: Telemetry, desired_state: DesiredState)
     }
 
     class Layer {
         -controllers: List[Controller]
         -logger: Logger
-        +update(telemetry: Telemetry)
+        +update(telemetry: Telemetry, desired_state: DesiredState)
     }
 
     class AutoPilot {
