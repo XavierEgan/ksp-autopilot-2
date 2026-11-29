@@ -13,5 +13,5 @@ class RollRate(Controller):
             raise ValueError
         
         error = desired_state.roll_rate - telemetry_frame.p
-        control = tuned_controllers.roll_rate_pid.update(error, telemetry_frame.dt)
+        control = tuned_controllers.roll_rate_pid.update(error, telemetry_frame)
         control_provider.set_roll(control)

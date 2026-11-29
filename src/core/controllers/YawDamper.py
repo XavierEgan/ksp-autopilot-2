@@ -10,5 +10,5 @@ class YawDamper(Controller):
     @override
     def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
         error = -telemetry_frame.r
-        control = tuned_controllers.yaw_damper_pid.update(error, telemetry_frame.dt)
+        control = tuned_controllers.yaw_damper_pid.update(error, telemetry_frame)
         control_provider.set_yaw(control)

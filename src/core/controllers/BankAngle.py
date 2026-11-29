@@ -14,4 +14,4 @@ class BankAngle(Controller):
             raise ValueError
         
         error = clamp_angle(-180, 180, desired_state.bank_angle - telemetry_frame.roll)
-        desired_state.roll_rate = tuned_controllers.bank_angle_pid.update(error, telemetry_frame.dt)
+        desired_state.roll_rate = tuned_controllers.bank_angle_pid.update(error, telemetry_frame)

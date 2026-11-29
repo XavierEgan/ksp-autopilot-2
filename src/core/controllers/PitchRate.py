@@ -13,6 +13,6 @@ class PitchRate(Controller):
             raise ValueError
         
         error = desired_state.pitch_rate - telemetry_frame.q
-        control = tuned_controllers.pitch_rate_pid.update(error, telemetry_frame.dt)
+        control = tuned_controllers.pitch_rate_pid.update(error, telemetry_frame)
         control_provider.set_pitch(control)
         

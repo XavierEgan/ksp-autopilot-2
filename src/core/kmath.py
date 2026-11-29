@@ -2,6 +2,9 @@ from dataclasses import dataclass
 from math import cos, radians, sin, tan
 
 from core.Constants import Constants
+from core.TelemetryProvider import TelemetryFrame
+
+MAX_GAIN_SCALE: float = 4
 
 
 def clamp_angle(min: float, max: float, angle: float) -> float:
@@ -70,11 +73,23 @@ class PID:
         self.time = 0.0
         self.derivative = Derivative()
 
-    def update(self, error: float, dt: float) -> float:
-        self.wind = max(-self.kw, min(self.kw, self.wind + error * dt))
-        self.time += dt
+    def update(self, error: float, telemetry_frame: TelemetryFrame) -> float:
+        self.wind = max(-self.kw, min(self.kw, self.wind + error * telemetry_frame.dt))
+        self.time += telemetry_frame.dt
 
         return self.kp * error + self.ki * self.wind + self.kd * self.derivative((self.time, error))
+
+class ScaledPID:
+    pid: PID
+    reference_dynamic_pressure: float
+
+    def __init__(self, pid: PID, reference_dynamic_pressure: float) -> None:
+        self.pid = pid
+        self.reference_dynamic_pressure = reference_dynamic_pressure
+
+    def update(self, error: float, telemetry_frame: TelemetryFrame) -> float:
+        scale: float = min(MAX_GAIN_SCALE, self.reference_dynamic_pressure / max(telemetry_frame.dynamic_pressure, 1e-9))
+        return self.pid.update(error, telemetry_frame) * scale
 
 
 @dataclass

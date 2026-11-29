@@ -3,7 +3,7 @@
 from abc import ABC
 from dataclasses import dataclass
 from core.ControlProvider import ControlProvider
-from core.kmath import PID
+from core.kmath import PID, ScaledPID
 from core.TelemetryProvider import TelemetryProvider
 
 @dataclass
@@ -18,12 +18,14 @@ class AircraftConstraints:
     min_pitch: float
 
 class TunedControllers(ABC):
-    pitch_rate_pid: PID
-    roll_rate_pid: PID
-    yaw_damper_pid: PID
+    pitch_rate_pid: PID | ScaledPID
+    roll_rate_pid: PID | ScaledPID
+    yaw_damper_pid: PID | ScaledPID
 
-    pitch_angle_pid: PID
-    bank_angle_pid: PID
+    pitch_angle_pid: PID | ScaledPID
+    bank_angle_pid: PID | ScaledPID
+
+    speed_pid: PID | ScaledPID
 
 class Aircraft:
     telemetry_provider: TelemetryProvider

@@ -13,4 +13,4 @@ class PitchAngle(Controller):
             raise ValueError
         
         error = desired_state.pitch_angle - telemetry_frame.pitch
-        desired_state.pitch_rate = tuned_controllers.pitch_angle_pid.update(error, telemetry_frame.dt)
+        desired_state.pitch_rate = tuned_controllers.pitch_angle_pid.update(error, telemetry_frame)
