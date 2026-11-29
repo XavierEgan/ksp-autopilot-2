@@ -13,6 +13,7 @@ from krpc.services.spacecenter import (
 )
 from krpc.stream import Stream
 
+from core.Constants import Constants
 from core.kmath import Derivative, LowPass
 from core.TelemetryProvider import TelemetryFrame, TelemetryProvider
 
@@ -21,7 +22,7 @@ TAS_DOT_TAU = 0.5
 
 
 class KRPCTelemetryProvider(TelemetryProvider):
-    def __init__(self, conn: Client, vessel: Vessel):
+    def __init__(self, conn: Client, vessel: Vessel, constants: Constants):
         body = vessel.orbit.body
         HybridFrame = conn.space_center.ReferenceFrame.create_hybrid
         surface_frame: ReferenceFrame = HybridFrame(position=body.reference_frame, rotation=vessel.surface_reference_frame)
@@ -30,7 +31,7 @@ class KRPCTelemetryProvider(TelemetryProvider):
         flight: Flight = vessel.flight(surface_frame)
         resources: Resources = vessel.resources
 
-        self._gravity: float = body.surface_gravity
+        self._constants: Constants = constants
         self._gear_height: float = vessel.bounding_box(vessel.reference_frame).max[2]
 
         self._time: Stream = conn.add_stream(getattr, conn.space_center, "ut")
@@ -92,9 +93,9 @@ class KRPCTelemetryProvider(TelemetryProvider):
         tas_dot: float = self._tas_dot_filter((time, self._tas_derivative((time, tas))))
 
         potential: float = altitude_msl
-        kinetic: float = tas**2 / (2 * self._gravity)
+        kinetic: float = tas**2 / (2 * self._constants.gravity)
         potential_rate: float = vertical_speed
-        kinetic_rate: float = tas * tas_dot / self._gravity
+        kinetic_rate: float = tas * tas_dot / self._constants.gravity
 
         frame = TelemetryFrame(
             time=time,

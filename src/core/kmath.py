@@ -1,4 +1,7 @@
 from dataclasses import dataclass
+from math import cos, radians, sin
+
+from core.Constants import Constants
 
 
 def clamp_angle(min: float, max: float, angle: float) -> float:
@@ -52,3 +55,13 @@ class Waypoint:
     altitude: float
     speed: float
     heading: float
+
+def track_errors(constants: Constants, latitude: float, longitude: float, waypoint: Waypoint) -> tuple[float, float]:
+    east: float = constants.radius * radians(clamp_angle(-180, 180, longitude - waypoint.longitude)) * cos(radians(waypoint.latitude))
+    north: float = constants.radius * radians(latitude - waypoint.latitude)
+    h: float = radians(waypoint.heading)
+
+    along: float = -(east * sin(h) + north * cos(h))
+    cross: float = east * cos(h) - north * sin(h)
+
+    return along, cross

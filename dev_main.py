@@ -11,6 +11,7 @@ from krpc.services.spacecenter import Vessel
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from dev_tools.grapher import ValueGrapher
+from adaptors.krpc.Constants import KRPCConstants
 from adaptors.krpc.TelemetryProvider import KRPCTelemetryProvider
 
 
@@ -36,7 +37,7 @@ def graph_telemetry() -> None:
         return
 
     grapher: ValueGrapher = ValueGrapher(1000, cols=6)
-    telemetry_provider: KRPCTelemetryProvider = KRPCTelemetryProvider(conn, vessel)
+    telemetry_provider: KRPCTelemetryProvider = KRPCTelemetryProvider(conn, vessel, KRPCConstants(vessel))
     i = 0
 
     while True:
