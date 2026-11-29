@@ -21,6 +21,7 @@ from core.controllers.BankAngle import BankAngle
 from core.controllers.PitchAngle import PitchAngle
 from core.controllers.PitchRate import PitchRate
 from core.controllers.RollRate import RollRate
+from core.controllers.Speed import Speed
 from core.controllers.TunedControllers import MediumAirliner
 from core.controllers.YawDamper import YawDamper
 from core.kmath import Waypoint
@@ -36,6 +37,8 @@ class Settings:
     roll: bool = False
     pitch: bool = False
     yaw: bool = False
+    throttle: bool = False
+    graph_pids: bool = False
 
     altitude: float | None = None
     speed: float | None = None
@@ -50,6 +53,8 @@ def get_arguments() -> Settings:
     _ = flight_bench.add_argument("--roll", "-r", action="store_true")
     _ = flight_bench.add_argument("--pitch", "-p", action="store_true")
     _ = flight_bench.add_argument("--yaw", "-y", action="store_true")
+    _ = flight_bench.add_argument("--throttle", "-t", action="store_true")
+    _ = flight_bench.add_argument("--graph-pids", "-gp", action="store_true")
 
     _ = flight_bench.add_argument("--range", "-g", dest="rang", type=float, default=30)
     _ = flight_bench.add_argument("--altitude", "-a", type=float)
@@ -104,6 +109,38 @@ class BenchSetpoints(Controller):
         if self.settings.roll:
             desired_state.bank_angle = 0
 
+class PidGrapher(Controller):
+    settings: Settings
+    grapher: ValueGrapher
+    frames: int
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__()
+        self.settings = settings
+        self.grapher = ValueGrapher(1000, title="pids", cols=2)
+        self.frames = 0
+
+    @override
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
+        pairs: dict[str, tuple[float | None, float]] = {
+            "pitch_angle": (desired_state.pitch_angle, telemetry_frame.pitch),
+            "pitch_rate": (desired_state.pitch_rate, telemetry_frame.q),
+            "bank_angle": (desired_state.bank_angle, telemetry_frame.roll),
+            "roll_rate": (desired_state.roll_rate, telemetry_frame.p),
+            "yaw_rate": (0.0 if self.settings.yaw else None, telemetry_frame.r),
+            "speed": (desired_state.waypoint.speed if self.settings.throttle else None, telemetry_frame.tas),
+        }
+
+        for name, (commanded, actual) in pairs.items():
+            if commanded is None:
+                continue
+            self.grapher.add_point(name, (telemetry_frame.time, commanded), "commanded")
+            self.grapher.add_point(name, (telemetry_frame.time, actual), "actual")
+
+        self.frames += 1
+        if self.frames % 10 == 0:
+            self.grapher.update()
+
 def setup_autopilot(settings: Settings) -> None:
     conn: Client = krpc.connect("flight bench")
     vessel: Vessel | None = conn.space_center.active_vessel
@@ -128,10 +165,14 @@ def setup_autopilot(settings: Settings) -> None:
         rate_controllers.append(RollRate())
     if settings.yaw:
         rate_controllers.append(YawDamper())
+    if settings.throttle:
+        rate_controllers.append(Speed(constants))
 
-    autopilot: WaypointAutoPilot = WaypointAutoPilot(
-        aircraft, constants, [Layer([BenchSetpoints(settings)]), Layer(angle_controllers), Layer(rate_controllers)]
-    )
+    layers: list[Layer] = [Layer([BenchSetpoints(settings)]), Layer(angle_controllers), Layer(rate_controllers)]
+    if settings.graph_pids:
+        layers.append(Layer([PidGrapher(settings)]))
+
+    autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
 
     telemetry: TelemetryFrame = telemetry_provider.get_telemetry()
     _ = autopilot.set_waypoint(Waypoint(

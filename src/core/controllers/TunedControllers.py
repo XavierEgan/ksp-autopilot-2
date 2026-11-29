@@ -16,7 +16,7 @@ class MediumAirliner(TunedControllers):
 
     TWR (wet) = 1.1
     """
-    pitch_rate_pid: PID | ScaledPID = ScaledPID(PID(kp=0.1, kd=0.002, ki=0.02, kw=10), REFERENCE_DYNAMIC_PRESSURE)
+    pitch_rate_pid: PID | ScaledPID = ScaledPID(PID(kp=0.2, kd=0.002, ki=0.02, kw=10), REFERENCE_DYNAMIC_PRESSURE)
     roll_rate_pid: PID | ScaledPID = ScaledPID(PID(kp=0.03, kd=0.001, ki=0.01, kw=10), REFERENCE_DYNAMIC_PRESSURE)
     yaw_damper_pid: PID | ScaledPID = ScaledPID(PID(kp=0.05, kd=0.0, ki=0.0, kw=0), REFERENCE_DYNAMIC_PRESSURE)
 
