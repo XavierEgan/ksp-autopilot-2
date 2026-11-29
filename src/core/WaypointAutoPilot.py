@@ -6,7 +6,7 @@ from math import radians, tan
 
 from core.Aircraft import Aircraft
 from core.Constants import Constants
-from core.kmath import Waypoint, clamp_angle, track_errors
+from core.kmath import Waypoint, clamp_angle, track_errors, turn_radius
 from core.Logger import Logger
 from core.TelemetryProvider import TelemetryFrame
 
@@ -15,6 +15,10 @@ MAX_INTERCEPT_ANGLE: float = 45
 TURN_MARGIN: float = 1.5
 ON_LINE_CROSS_TRACK: float = 50
 ON_LINE_HEADING_ERROR: float = 5
+WAYPOINT_CROSS_TRACK: float = 50
+WAYPOINT_ALTITUDE: float = 50
+WAYPOINT_SPEED: float = 10
+WAYPOINT_HEADING: float = 10
 
 @dataclass
 class DesiredState:
@@ -57,6 +61,7 @@ class WaypointAutoPilot:
     aircraft: Aircraft
     constants: Constants
     waypoint: Waypoint | None
+    reached: bool | None
     layers_top_down: list[Layer]
     logger: Logger
 
@@ -64,6 +69,7 @@ class WaypointAutoPilot:
         self.aircraft = aircraft
         self.constants = constants
         self.waypoint = None
+        self.reached = None
         self.layers_top_down = layers_top_down
         self.logger = Logger(type(self).__name__)
 
@@ -72,6 +78,22 @@ class WaypointAutoPilot:
             return
 
         telemetry_frame: TelemetryFrame = self.aircraft.telemetry_provider.get_telemetry()
+
+        along, cross = track_errors(self.constants, telemetry_frame.latitude, telemetry_frame.longitude, self.waypoint)
+        lead: float = self.waypoint.lead_radii * turn_radius(self.constants, telemetry_frame.tas, self.aircraft.constraints.max_bank)
+        if self.reached is None:
+            within_tolerance: bool = (
+                abs(cross) <= WAYPOINT_CROSS_TRACK
+                and abs(telemetry_frame.altitude_msl - self.waypoint.altitude) <= WAYPOINT_ALTITUDE
+                and abs(telemetry_frame.tas - self.waypoint.speed) <= WAYPOINT_SPEED
+                and abs(clamp_angle(-180, 180, telemetry_frame.track - self.waypoint.heading)) <= WAYPOINT_HEADING
+            )
+
+            if along <= lead and within_tolerance:
+                self.reached = True
+            elif along <= 0:
+                self.reached = False
+
         desired_state: DesiredState = DesiredState(
             waypoint=self.waypoint
         )
@@ -81,19 +103,20 @@ class WaypointAutoPilot:
     
     def set_waypoint(self, waypoint: Waypoint) -> bool:
         self.waypoint = waypoint
+        self.reached = None
 
         telemetry_frame: TelemetryFrame = self.aircraft.telemetry_provider.get_telemetry()
         along, cross = track_errors(self.constants, telemetry_frame.latitude, telemetry_frame.longitude, waypoint)
         heading_error: float = clamp_angle(-180, 180, telemetry_frame.track - waypoint.heading)
 
         on_line: bool = abs(cross) < ON_LINE_CROSS_TRACK and abs(heading_error) < ON_LINE_HEADING_ERROR
-        turn_radius: float = telemetry_frame.tas**2 / (self.constants.gravity * tan(radians(self.aircraft.constraints.max_bank)))
-        distance_needed: float = 0 if on_line else TURN_MARGIN * (abs(cross) / tan(radians(MAX_INTERCEPT_ANGLE)) + turn_radius)
+        r: float = turn_radius(self.constants, telemetry_frame.tas, self.aircraft.constraints.max_bank)
+        distance_needed: float = 0 if on_line else TURN_MARGIN * (abs(cross) / tan(radians(MAX_INTERCEPT_ANGLE)) + r)
 
-        return along >= distance_needed and abs(heading_error) <= 90
+        return along - waypoint.lead_radii * r >= distance_needed and abs(heading_error) <= 90
     
     def at_waypoint(self) -> bool:
-        pass
+        return self.reached is True
 
     def missed_waypoint(self) -> bool:
-        pass
+        return self.reached is False

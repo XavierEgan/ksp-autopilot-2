@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from math import cos, radians, sin
+from math import cos, radians, sin, tan
 
 from core.Constants import Constants
 
@@ -55,6 +55,10 @@ class Waypoint:
     altitude: float
     speed: float
     heading: float
+    lead_radii: float = 0
+
+def turn_radius(constants: Constants, tas: float, max_bank: float) -> float:
+    return tas**2 / (constants.gravity * tan(radians(max_bank)))
 
 def track_errors(constants: Constants, latitude: float, longitude: float, waypoint: Waypoint) -> tuple[float, float]:
     east: float = constants.radius * radians(clamp_angle(-180, 180, longitude - waypoint.longitude)) * cos(radians(waypoint.latitude))
