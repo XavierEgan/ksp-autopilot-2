@@ -15,6 +15,7 @@ from krpc.services.spacecenter import Vessel
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 LOG_DIR: Path = Path(__file__).parent / "logs"
 STEP_HOLD_TIME: float = 10
+STEP_TRANSITION_TIME: float = 6
 LEVEL_PITCH: float = 3
 
 from dev_tools.grapher import ValueGrapher
@@ -127,12 +128,18 @@ class BenchSetpoints(Controller):
         if self.start_time is None:
             self.start_time = telemetry_frame.time
 
-        step: int = int((telemetry_frame.time - self.start_time) // STEP_HOLD_TIME)
+        elapsed: float = telemetry_frame.time - self.start_time
+        step: int = int(elapsed // STEP_HOLD_TIME)
         if step >= len(self.steps):
             self.finished = self.settings.command != "hold"
             step = len(self.steps) - 1
 
-        pitch_angle, bank_angle = self.steps[step]
+        x: float = min(1.0, (elapsed - step * STEP_HOLD_TIME) / STEP_TRANSITION_TIME)
+        blend: float = x * x * (3 - 2 * x)
+        start_pitch, start_bank = self.steps[step - 1] if step > 0 else (LEVEL_PITCH, 0)
+        end_pitch, end_bank = self.steps[step]
+        pitch_angle: float = start_pitch + (end_pitch - start_pitch) * blend
+        bank_angle: float = start_bank + (end_bank - start_bank) * blend
         if self.settings.pitch:
             desired_state.pitch_angle = pitch_angle
         if self.settings.roll:
@@ -219,14 +226,59 @@ class PidRecorder(Controller):
                 writer.writerow([self.started, name, pid.kp, pid.ki, pid.kd, pid.kw, isinstance(controller, ScaledPID), rms, self.max_error[name], samples, duration])
                 print(f"{name:12} rms {rms:8.3f}  max {self.max_error[name]:8.3f}  ({samples} samples)")
 
+class RecordingControlProvider(ControlProvider):
+    inner: ControlProvider
+    outputs: dict[str, float]
+
+    def __init__(self, inner: ControlProvider) -> None:
+        self.inner = inner
+        self.outputs = {}
+
+    @override
+    def set_pitch(self, value: float) -> None:
+        self.outputs["pitch_rate"] = value
+        self.inner.set_pitch(value)
+
+    @override
+    def set_roll(self, value: float) -> None:
+        self.outputs["roll_rate"] = value
+        self.inner.set_roll(value)
+
+    @override
+    def set_yaw(self, value: float) -> None:
+        self.inner.set_yaw(value)
+
+    @override
+    def set_throttle(self, value: float) -> None:
+        self.outputs["speed"] = value
+        self.inner.set_throttle(value)
+
+    @override
+    def deploy_gear(self) -> None:
+        self.inner.deploy_gear()
+
+    @override
+    def retract_gear(self) -> None:
+        self.inner.retract_gear()
+
+    @override
+    def deploy_airbrakes(self) -> None:
+        self.inner.deploy_airbrakes()
+
+    @override
+    def retract_airbrakes(self) -> None:
+        self.inner.retract_airbrakes()
+
 class PidGrapher(Controller):
     settings: Settings
+    controls: RecordingControlProvider
     grapher: ValueGrapher
     frames: int
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, controls: RecordingControlProvider) -> None:
         super().__init__()
         self.settings = settings
+        self.controls = controls
         self.grapher = ValueGrapher(1000, title="pids", cols=2)
         self.frames = 0
 
@@ -235,6 +287,8 @@ class PidGrapher(Controller):
         for name, (commanded, actual) in pid_pairs(self.settings, telemetry_frame, desired_state).items():
             self.grapher.add_point(name, (telemetry_frame.time, commanded), "commanded")
             self.grapher.add_point(name, (telemetry_frame.time, actual), "actual")
+            if name in self.controls.outputs:
+                self.grapher.add_point(name, (telemetry_frame.time, self.controls.outputs[name]), "output")
 
         self.frames += 1
         if self.frames % 10 == 0:
@@ -252,7 +306,8 @@ def setup_autopilot(settings: Settings) -> None:
     constraints: AircraftConstraints = AircraftConstraints(
         min_speed=80, max_speed=250, stall_speed=70, max_gs=2.5, min_gs=-1, max_bank=30, max_pitch=20, min_pitch=-15
     )
-    aircraft: Aircraft = Aircraft(telemetry_provider, KRPCControlProvider(vessel), constraints, MediumAirliner())
+    controls: RecordingControlProvider = RecordingControlProvider(KRPCControlProvider(vessel))
+    aircraft: Aircraft = Aircraft(telemetry_provider, controls, constraints, MediumAirliner())
 
     angle_controllers: list[Controller] = []
     rate_controllers: list[Controller] = []
@@ -271,7 +326,7 @@ def setup_autopilot(settings: Settings) -> None:
     setpoints: BenchSetpoints = BenchSetpoints(settings)
     layers: list[Layer] = [Layer([setpoints]), Layer(angle_controllers), Layer(rate_controllers), Layer([recorder])]
     if settings.graph_pids:
-        layers.append(Layer([PidGrapher(settings)]))
+        layers.append(Layer([PidGrapher(settings, controls)]))
 
     autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
 
