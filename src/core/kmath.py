@@ -59,18 +59,18 @@ class PID:
     ki: float
     kw: float
 
-    limit: float
+    output_scale: float
 
     integral: float
     time: float
     derivative: Derivative
 
-    def __init__(self, kp: float, kd: float, ki: float, kw: float, limit: float = float("inf")) -> None:
+    def __init__(self, kp: float = 0.0, kd: float = 0.0, ki: float = 0.0, kw: float = 0.0, output_scale: float = 1.0) -> None:
         self.kp = kp
         self.kd = kd
         self.ki = ki
         self.kw = kw
-        self.limit = limit
+        self.output_scale = output_scale
 
         self.integral = 0.0
         self.time = 0.0
@@ -80,10 +80,10 @@ class PID:
         self.time += telemetry_frame.dt
 
         unsaturated: float = scale * (self.kp * error + self.integral + self.kd * self.derivative((self.time, error)))
-        output: float = max(-self.limit, min(self.limit, unsaturated))
+        output: float = max(-1.0, min(1.0, unsaturated))
         self.integral += (self.ki * error + self.kw * (output - unsaturated) / scale) * telemetry_frame.dt
 
-        return output
+        return output * self.output_scale
 
 class ScaledPID:
     pid: PID
