@@ -1,15 +1,21 @@
 import argparse
+import csv
 from dataclasses import dataclass
 from pathlib import Path
 import sys
 import time
-from typing import override
+from datetime import datetime
+from math import sqrt
+from typing import TextIO, override
 
 import krpc
 from krpc.client import Client
 from krpc.services.spacecenter import Vessel
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+LOG_DIR: Path = Path(__file__).parent / "logs"
+STEP_HOLD_TIME: float = 10
+LEVEL_PITCH: float = 3
 
 from dev_tools.grapher import ValueGrapher
 from adaptors.krpc.Constants import KRPCConstants
@@ -24,7 +30,7 @@ from core.controllers.RollRate import RollRate
 from core.controllers.Speed import Speed
 from core.controllers.TunedControllers import MediumAirliner
 from core.controllers.YawDamper import YawDamper
-from core.kmath import Waypoint
+from core.kmath import PID, ScaledPID, Waypoint
 from core.TelemetryProvider import TelemetryFrame
 from core.WaypointAutoPilot import Controller, DesiredState, Layer, WaypointAutoPilot
 
@@ -59,6 +65,8 @@ def get_arguments() -> Settings:
     _ = flight_bench.add_argument("--range", "-g", dest="rang", type=float, default=30)
     _ = flight_bench.add_argument("--altitude", "-a", type=float)
     _ = flight_bench.add_argument("--speed", "-s", type=float)
+
+    _ = commands.add_parser("hold", help=f"hold {LEVEL_PITCH} deg pitch and 0 deg roll until stopped")
 
     args = parser.parse_args()
 
@@ -97,17 +105,119 @@ def graph_telemetry() -> None:
         
 class BenchSetpoints(Controller):
     settings: Settings
+    steps: list[tuple[float, float]]
+    start_time: float | None
+    finished: bool
 
     def __init__(self, settings: Settings) -> None:
         super().__init__()
         self.settings = settings
+        self.steps = []
+        if settings.roll:
+            self.steps += [(LEVEL_PITCH, -settings.rang), (LEVEL_PITCH, settings.rang)]
+        if settings.pitch:
+            self.steps += [(-settings.rang / 2, 0), (settings.rang / 2, 0)]
+        if not self.steps or settings.command == "hold":
+            self.steps = [(LEVEL_PITCH, 0)]
+        self.start_time = None
+        self.finished = False
 
     @override
     def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
+        if self.start_time is None:
+            self.start_time = telemetry_frame.time
+
+        step: int = int((telemetry_frame.time - self.start_time) // STEP_HOLD_TIME)
+        if step >= len(self.steps):
+            self.finished = self.settings.command != "hold"
+            step = len(self.steps) - 1
+
+        pitch_angle, bank_angle = self.steps[step]
         if self.settings.pitch:
-            desired_state.pitch_angle = 0
+            desired_state.pitch_angle = pitch_angle
         if self.settings.roll:
-            desired_state.bank_angle = 0
+            desired_state.bank_angle = bank_angle
+
+def pid_pairs(settings: Settings, telemetry_frame: TelemetryFrame, desired_state: DesiredState) -> dict[str, tuple[float, float]]:
+    pairs: dict[str, tuple[float | None, float]] = {
+        "pitch_angle": (desired_state.pitch_angle, telemetry_frame.pitch),
+        "pitch_rate": (desired_state.pitch_rate, telemetry_frame.q),
+        "bank_angle": (desired_state.bank_angle, telemetry_frame.roll),
+        "roll_rate": (desired_state.roll_rate, telemetry_frame.p),
+        "yaw_rate": (0.0 if settings.yaw else None, telemetry_frame.r),
+        "speed": (desired_state.waypoint.speed if settings.throttle else None, telemetry_frame.tas),
+    }
+    return {name: (commanded, actual) for name, (commanded, actual) in pairs.items() if commanded is not None}
+
+PID_FIELDS: dict[str, str] = {
+    "pitch_angle": "pitch_angle_pid",
+    "pitch_rate": "pitch_rate_pid",
+    "bank_angle": "bank_angle_pid",
+    "roll_rate": "roll_rate_pid",
+    "yaw_rate": "yaw_damper_pid",
+    "speed": "speed_pid",
+}
+
+class PidRecorder(Controller):
+    settings: Settings
+    started: str
+    raw: TextIO
+    tuned_controllers: TunedControllers | None
+    squared_error: dict[str, float]
+    max_error: dict[str, float]
+    samples: dict[str, int]
+    start_time: float | None
+    end_time: float
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__()
+        self.settings = settings
+        self.started = f"{settings.command}_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
+        LOG_DIR.mkdir(exist_ok=True)
+        self.raw = open(LOG_DIR / f"{self.started}.csv", "w", newline="", buffering=1)
+        self.writer = csv.writer(self.raw)
+        self.tuned_controllers = None
+        self.writer.writerow(["time", "pid", "commanded", "actual", "error"])
+        self.squared_error = {}
+        self.max_error = {}
+        self.samples = {}
+        self.start_time = None
+        self.end_time = 0.0
+
+    @override
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
+        self.tuned_controllers = tuned_controllers
+        if self.start_time is None:
+            self.start_time = telemetry_frame.time
+        self.end_time = telemetry_frame.time
+
+        for name, (commanded, actual) in pid_pairs(self.settings, telemetry_frame, desired_state).items():
+            error: float = commanded - actual
+            self.writer.writerow([telemetry_frame.time, name, commanded, actual, error])
+            self.squared_error[name] = self.squared_error.get(name, 0.0) + error**2
+            self.max_error[name] = max(self.max_error.get(name, 0.0), abs(error))
+            self.samples[name] = self.samples.get(name, 0) + 1
+
+    def close(self) -> None:
+        self.raw.close()
+        if not self.samples or self.tuned_controllers is None or self.start_time is None:
+            return
+
+        summary_path: Path = LOG_DIR / "flight_bench_summary.csv"
+        new_file: bool = not summary_path.exists()
+        duration: float = self.end_time - self.start_time
+
+        with open(summary_path, "a", newline="") as summary:
+            writer = csv.writer(summary)
+            if new_file:
+                writer.writerow(["run", "pid", "kp", "ki", "kd", "kw", "scaled", "rms_error", "max_error", "samples", "duration"])
+
+            for name, samples in self.samples.items():
+                controller: PID | ScaledPID = getattr(self.tuned_controllers, PID_FIELDS[name])
+                pid: PID = controller.pid if isinstance(controller, ScaledPID) else controller
+                rms: float = sqrt(self.squared_error[name] / samples)
+                writer.writerow([self.started, name, pid.kp, pid.ki, pid.kd, pid.kw, isinstance(controller, ScaledPID), rms, self.max_error[name], samples, duration])
+                print(f"{name:12} rms {rms:8.3f}  max {self.max_error[name]:8.3f}  ({samples} samples)")
 
 class PidGrapher(Controller):
     settings: Settings
@@ -122,18 +232,7 @@ class PidGrapher(Controller):
 
     @override
     def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
-        pairs: dict[str, tuple[float | None, float]] = {
-            "pitch_angle": (desired_state.pitch_angle, telemetry_frame.pitch),
-            "pitch_rate": (desired_state.pitch_rate, telemetry_frame.q),
-            "bank_angle": (desired_state.bank_angle, telemetry_frame.roll),
-            "roll_rate": (desired_state.roll_rate, telemetry_frame.p),
-            "yaw_rate": (0.0 if self.settings.yaw else None, telemetry_frame.r),
-            "speed": (desired_state.waypoint.speed if self.settings.throttle else None, telemetry_frame.tas),
-        }
-
-        for name, (commanded, actual) in pairs.items():
-            if commanded is None:
-                continue
+        for name, (commanded, actual) in pid_pairs(self.settings, telemetry_frame, desired_state).items():
             self.grapher.add_point(name, (telemetry_frame.time, commanded), "commanded")
             self.grapher.add_point(name, (telemetry_frame.time, actual), "actual")
 
@@ -168,7 +267,9 @@ def setup_autopilot(settings: Settings) -> None:
     if settings.throttle:
         rate_controllers.append(Speed(constants))
 
-    layers: list[Layer] = [Layer([BenchSetpoints(settings)]), Layer(angle_controllers), Layer(rate_controllers)]
+    recorder: PidRecorder = PidRecorder(settings)
+    setpoints: BenchSetpoints = BenchSetpoints(settings)
+    layers: list[Layer] = [Layer([setpoints]), Layer(angle_controllers), Layer(rate_controllers), Layer([recorder])]
     if settings.graph_pids:
         layers.append(Layer([PidGrapher(settings)]))
 
@@ -183,16 +284,28 @@ def setup_autopilot(settings: Settings) -> None:
         heading=telemetry.heading,
     ))
 
-    while True:
-        if telemetry_provider.get_telemetry().sample_age != 0.0:
-            continue
+    try:
+        while not setpoints.finished:
+            if telemetry_provider.get_telemetry().sample_age != 0.0:
+                continue
 
-        autopilot.update()
+            autopilot.update()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        aircraft.control_provider.set_pitch(0)
+        aircraft.control_provider.set_roll(0)
+        aircraft.control_provider.set_yaw(0)
+        recorder.close()
 
 def main() -> None:
     settings: Settings = get_arguments()
 
-    if settings.command == "flight_bench":
+    if settings.command == "hold":
+        settings.pitch = True
+        settings.roll = True
+
+    if settings.command in ("flight_bench", "hold"):
         setup_autopilot(settings)
 
     if settings.graph_telemetry:
