@@ -26,7 +26,7 @@ WAYPOINT: Waypoint = Waypoint(latitude=0, longitude=0, altitude=1000, speed=100,
 def make_autopilot() -> tuple[WaypointAutoPilot, FakeTelemetry]:
     telemetry: FakeTelemetry = FakeTelemetry()
     constraints: AircraftConstraints = AircraftConstraints(0, 0, 0, 0, 0, 30, 0, 0)
-    autopilot: WaypointAutoPilot = WaypointAutoPilot(Aircraft(telemetry, None, constraints), KerbinConstants(), [])
+    autopilot: WaypointAutoPilot = WaypointAutoPilot(Aircraft(telemetry, None, constraints, None), KerbinConstants(), [])
     telemetry.frame = replace(telemetry.frame, latitude=-0.1, altitude_msl=1000, tas=100, track=0)
     autopilot.set_waypoint(WAYPOINT)
     return autopilot, telemetry

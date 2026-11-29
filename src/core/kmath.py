@@ -24,6 +24,8 @@ class Derivative:
 
         dy: float = pc[1] - self.prev[1]
         dt: float = pc[0] - self.prev[0]
+        if dt == 0:
+            return 0.0
 
         self.prev = pc
 
@@ -47,6 +49,33 @@ class LowPass:
         self.prev = (pc[0], y)
 
         return y
+
+class PID:
+    kp: float
+    kd: float
+    ki: float
+    kw: float
+
+    wind: float
+    time: float
+    derivative: Derivative
+
+    def __init__(self, kp: float, kd: float, ki: float, kw: float) -> None:
+        self.kp = kp
+        self.kd = kd
+        self.ki = ki
+        self.kw = kw
+
+        self.wind = 0.0
+        self.time = 0.0
+        self.derivative = Derivative()
+
+    def update(self, error: float, dt: float) -> float:
+        self.wind = max(-self.kw, min(self.kw, self.wind + error * dt))
+        self.time += dt
+
+        return self.kp * error + self.ki * self.wind + self.kd * self.derivative((self.time, error))
+
 
 @dataclass
 class Waypoint:

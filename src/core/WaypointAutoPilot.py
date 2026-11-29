@@ -4,7 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from math import radians, tan
 
-from core.Aircraft import Aircraft
+from core.ControlProvider import ControlProvider
+from core.Aircraft import Aircraft, TunedControllers
 from core.Constants import Constants
 from core.kmath import Waypoint, clamp_angle, track_errors, turn_radius
 from core.Logger import Logger
@@ -37,7 +38,7 @@ class Controller(ABC):
         self.logger = Logger(type(self).__name__)
 
     @abstractmethod
-    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState) -> None:
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
         pass
 
 class Layer:
@@ -48,9 +49,9 @@ class Layer:
         self.controllers = controllers
         self.logger = Logger(type(self).__name__)
 
-    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState) -> None:
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
         for controller in self.controllers:
-            controller.update(telemetry_frame, desired_state)
+            controller.update(telemetry_frame, desired_state, control_provider, tuned_controllers)
 
 class WaypointAutoPilot:
     '''
@@ -99,7 +100,7 @@ class WaypointAutoPilot:
         )
 
         for layer in self.layers_top_down:
-            layer.update(telemetry_frame, desired_state)
+            layer.update(telemetry_frame, desired_state, self.aircraft.control_provider, self.aircraft.tuned_controllers)
     
     def set_waypoint(self, waypoint: Waypoint) -> bool:
         self.waypoint = waypoint
