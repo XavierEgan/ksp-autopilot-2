@@ -25,9 +25,9 @@ flowchart
 ```mermaid
 classDiagram
     class Aircraft {
-        -telemetry_provider: TelemetryProvider
-        -constraints: AircraftConstraints
-        -control_provider: ControlProvider
+        +telemetry_provider: TelemetryProvider
+        +constraints: AircraftConstraints
+        +control_provider: ControlProvider
     }
 
     class AircraftConstraints {
