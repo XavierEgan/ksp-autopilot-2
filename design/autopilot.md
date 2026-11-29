@@ -14,11 +14,15 @@ Third layer:
  - heading
 
 each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
+
+the scope of waypointautopilot is specifically to get to a waypoint, and attempt to meet it at the correct velocity, heading, altitude, latitude and longitude
+
+
 ```mermaid
 flowchart 
     KRPC_Plane_Control <--> First_Layer
     First_Layer <--[sets]--> SecondLayer
-    SecondLayer <--[sets]--> AutoPilot
+    SecondLayer <--[sets]--> WaypointAutoPilot
 
 ```
 
@@ -88,21 +92,21 @@ classDiagram
         +update(telemetry: TelemetryFrame, desired_state: DesiredState)
     }
 
-    class AutoPilot {
+    class WaypointAutoPilot {
         -aircraft: Aircraft
         -waypoint: Waypoint
         -layers: list[Layer]
         -logger: Logger
         +set_waypoint(waypoint: Waypoint) void
-        +update(telemetry: TelemetryFrame)
+        +update()
     }
 
-    AutoPilot *-- Layer
-    AutoPilot o-- Aircraft
-    AutoPilot o-- Waypoint
+    WaypointAutoPilot *-- Layer
+    WaypointAutoPilot o-- Aircraft
+    WaypointAutoPilot o-- Waypoint
     Aircraft *-- AircraftConstraints
     Layer *-- Controller
-    DesiredState <.. AutoPilot : creates
+    DesiredState <.. WaypointAutoPilot : creates
     Controller ..> DesiredState : reads/writes
     Waypoint ..> WaypointCompletionReport : returns
 ```

@@ -1,13 +1,17 @@
 import argparse
 from dataclasses import dataclass
+from pathlib import Path
+import sys
 import time
 
 import krpc
 from krpc.client import Client
 from krpc.services.spacecenter import Vessel
 
+sys.path.insert(0, str(Path(__file__).parent / "src"))
+
 from dev_tools.grapher import ValueGrapher
-from src.adaptors.krpc.TelemetryProvider import KRPCTelemetryProvider
+from adaptors.krpc.TelemetryProvider import KRPCTelemetryProvider
 
 
 @dataclass

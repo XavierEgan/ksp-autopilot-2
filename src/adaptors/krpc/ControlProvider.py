@@ -2,7 +2,7 @@ from typing import override
 from krpc.services.spacecenter import (
     Vessel
 )
-from src.core.ControlProvider import ControlProvider
+from core.ControlProvider import ControlProvider
 
 class KRPCControlProvider(ControlProvider):
     vessel: Vessel

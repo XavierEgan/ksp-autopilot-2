@@ -13,8 +13,8 @@ from krpc.services.spacecenter import (
 )
 from krpc.stream import Stream
 
-from src.core.kmath import Derivative, LowPass
-from src.core.TelemetryProvider import TelemetryFrame, TelemetryProvider
+from core.kmath import Derivative, LowPass
+from core.TelemetryProvider import TelemetryFrame, TelemetryProvider
 
 GROUND_SITUATIONS = {VesselSituation.landed, VesselSituation.splashed, VesselSituation.pre_launch}
 TAS_DOT_TAU = 0.5

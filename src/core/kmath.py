@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+
+
 def clamp_angle(min: float, max: float, angle: float) -> float:
     if abs(min - max) != 360:
         raise ValueError("clamp_angle needs 360deg to clamp")
@@ -41,3 +44,11 @@ class LowPass:
         self.prev = (pc[0], y)
 
         return y
+
+@dataclass
+class Waypoint:
+    latitude: float
+    longitude: float
+    altitude: float
+    speed: float
+    heading: float
