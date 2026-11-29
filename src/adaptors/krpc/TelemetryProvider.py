@@ -1,5 +1,4 @@
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from math import atan2, degrees, hypot
 from time import monotonic
 from typing import override
@@ -14,61 +13,8 @@ from krpc.services.spacecenter import (
 )
 from krpc.stream import Stream
 
-from src.kmath import Derivative, LowPass
-
-
-@dataclass(frozen=True)
-class TelemetryFrame:
-    time: float
-    dt: float
-    sample_age: float
-
-    on_ground: bool
-
-    latitude: float
-    longitude: float
-    altitude_msl: float
-    altitude_agl: float
-    terrain_height: float
-    gear_agl: float
-
-    pitch: float
-    roll: float
-    heading: float
-    p: float
-    q: float
-    r: float
-
-    tas: float
-    vertical_speed: float
-    track: float
-    flight_path_angle: float
-    tas_dot: float
-
-    dynamic_pressure: float
-    density: float
-    mach: float
-    angle_of_attack: float
-    sideslip: float
-    load_factor: float
-
-    mass: float
-    thrust: float
-    available_thrust: float
-    drag: float
-
-    spec_energy: float
-    spec_energy_rate: float
-    energy_balance: float
-    energy_balance_rate: float
-
-    fuel: float
-
-
-class TelemetryProvider(ABC):
-    @abstractmethod
-    def get_telemetry(self) -> TelemetryFrame: ...
-
+from src.core.kmath import Derivative, LowPass
+from src.core.TelemetryProvider import TelemetryFrame, TelemetryProvider
 
 GROUND_SITUATIONS = {VesselSituation.landed, VesselSituation.splashed, VesselSituation.pre_launch}
 TAS_DOT_TAU = 0.5
@@ -76,9 +22,6 @@ TAS_DOT_TAU = 0.5
 
 class KRPCTelemetryProvider(TelemetryProvider):
     def __init__(self, conn: Client, vessel: Vessel):
-        self._conn: Client = conn
-        self._vessel: Vessel = vessel
-
         body = vessel.orbit.body
         HybridFrame = conn.space_center.ReferenceFrame.create_hybrid
         surface_frame: ReferenceFrame = HybridFrame(position=body.reference_frame, rotation=vessel.surface_reference_frame)

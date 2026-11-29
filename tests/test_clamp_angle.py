@@ -1,5 +1,5 @@
 import pytest
-from kmath import clamp_angle
+from core.kmath import clamp_angle
 
 def test_angle_in_range_is_unchanged() -> None:
     assert clamp_angle(-180, 180, 0) == 0

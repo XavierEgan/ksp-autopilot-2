@@ -1,5 +1,5 @@
 import pytest
-from kmath import Derivative
+from core.kmath import Derivative
 
 
 def test_positive_derivative() -> None:

@@ -1,5 +1,5 @@
 import pytest
-from kmath import LowPass
+from core.kmath import LowPass
 
 
 def test_first_sample_passes_through() -> None:

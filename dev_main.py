@@ -7,7 +7,7 @@ from krpc.client import Client
 from krpc.services.spacecenter import Vessel
 
 from dev_tools.grapher import ValueGrapher
-from src.Telemetry import KRPCTelemetryProvider
+from src.adaptors.krpc.TelemetryProvider import KRPCTelemetryProvider
 
 
 @dataclass
