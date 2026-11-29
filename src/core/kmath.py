@@ -59,25 +59,31 @@ class PID:
     ki: float
     kw: float
 
-    wind: float
+    limit: float
+
+    integral: float
     time: float
     derivative: Derivative
 
-    def __init__(self, kp: float, kd: float, ki: float, kw: float) -> None:
+    def __init__(self, kp: float, kd: float, ki: float, kw: float, limit: float = float("inf")) -> None:
         self.kp = kp
         self.kd = kd
         self.ki = ki
         self.kw = kw
+        self.limit = limit
 
-        self.wind = 0.0
+        self.integral = 0.0
         self.time = 0.0
         self.derivative = Derivative()
 
-    def update(self, error: float, telemetry_frame: TelemetryFrame) -> float:
-        self.wind = max(-self.kw, min(self.kw, self.wind + error * telemetry_frame.dt))
+    def update(self, error: float, telemetry_frame: TelemetryFrame, scale: float = 1.0) -> float:
         self.time += telemetry_frame.dt
 
-        return self.kp * error + self.ki * self.wind + self.kd * self.derivative((self.time, error))
+        unsaturated: float = scale * (self.kp * error + self.integral + self.kd * self.derivative((self.time, error)))
+        output: float = max(-self.limit, min(self.limit, unsaturated))
+        self.integral += (self.ki * error + self.kw * (output - unsaturated) / scale) * telemetry_frame.dt
+
+        return output
 
 class ScaledPID:
     pid: PID
@@ -89,7 +95,7 @@ class ScaledPID:
 
     def update(self, error: float, telemetry_frame: TelemetryFrame) -> float:
         scale: float = min(MAX_GAIN_SCALE, self.reference_dynamic_pressure / max(telemetry_frame.dynamic_pressure, 1e-9))
-        return self.pid.update(error, telemetry_frame) * scale
+        return self.pid.update(error, telemetry_frame, scale)
 
 
 @dataclass
