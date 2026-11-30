@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import time
 from datetime import datetime
-from math import sqrt
+from math import pi, sqrt
 from typing import TextIO, override
 
 import krpc
@@ -21,6 +21,18 @@ RATE_HOLD_TIME: float = 4
 RATE_TRANSITION_TIME: float = 0.5
 ROLL_BENCH_RATE: float = 10
 PITCH_BENCH_RATE: float = 3
+TUNE_SETTLE_CYCLES: int = 3
+TUNE_MEASURE_CYCLES: int = 3
+TUNE_TIMEOUT: float = 120
+TUNE_ORDER: tuple[str, ...] = ("pitch_rate", "roll_rate", "yaw_rate", "pitch_angle", "bank_angle", "speed")
+RELAY: dict[str, tuple[float, float]] = {
+    "pitch_rate": (0.25, 0.03),
+    "roll_rate": (0.1, 0.1),
+    "yaw_rate": (0.1, 0.1),
+    "pitch_angle": (2, 0.1),
+    "bank_angle": (5, 0.1),
+    "speed": (0.2, 0.5),
+}
 
 from dev_tools.grapher import ValueGrapher
 from adaptors.krpc.Constants import KRPCConstants
@@ -35,7 +47,7 @@ from core.controllers.RollRate import RollRate
 from core.controllers.Speed import Speed
 import core.controllers.TunedControllers as tunings
 from core.controllers.YawDamper import YawDamper
-from core.kmath import PID, ScaledPID, Waypoint
+from core.kmath import PID, Relay, ScaledPID, Waypoint
 from core.TelemetryProvider import TelemetryFrame
 from core.WaypointAutoPilot import Controller, DesiredState, Layer, WaypointAutoPilot
 
@@ -55,6 +67,8 @@ class Settings:
     altitude: float | None = None
     speed: float | None = None
     rang: float = 30
+
+    loops: list[str] | None = None
 
     vessel: str | None = None
     tuning: str = "MediumAirliner"
@@ -78,7 +92,10 @@ def get_arguments() -> Settings:
 
     hold = commands.add_parser("hold", help=f"hold {LEVEL_PITCH} deg pitch and 0 deg roll until stopped")
 
-    for command in (flight_bench, hold):
+    zn_tune = commands.add_parser("zn_tune", help="Ziegler-Nichols tune the chosen loops using relay feedback, quickloading before each one")
+    _ = zn_tune.add_argument("loops", nargs="+", choices=TUNE_ORDER)
+
+    for command in (flight_bench, hold, zn_tune):
         _ = command.add_argument("--vessel", "-v", help="name of the loaded vessel to fly (default: active vessel)")
         _ = command.add_argument("--tuning", "-c", default="MediumAirliner", help="TunedControllers class to fly with")
 
@@ -384,10 +401,16 @@ def find_vessel(conn: Client, name: str | None) -> Vessel | None:
         return None
     return matches[0]
 
-def setup_autopilot(settings: Settings) -> None:
-    tuning: object = getattr(tunings, settings.tuning, None)
+def find_tuning(name: str) -> type[TunedControllers] | None:
+    tuning: object = getattr(tunings, name, None)
     if not (isinstance(tuning, type) and issubclass(tuning, TunedControllers)) or tuning is TunedControllers:
-        print(f"Unknown tuning {settings.tuning!r} in core/controllers/TunedControllers.py")
+        print(f"Unknown tuning {name!r} in core/controllers/TunedControllers.py")
+        return None
+    return tuning
+
+def setup_autopilot(settings: Settings) -> None:
+    tuning: type[TunedControllers] | None = find_tuning(settings.tuning)
+    if tuning is None:
         return
 
     conn: Client = krpc.connect(f"flight bench {settings.vessel or 'active vessel'}")
@@ -461,6 +484,126 @@ def setup_autopilot(settings: Settings) -> None:
         except KeyboardInterrupt:
             pass
 
+class TuneSetpoints(Controller):
+    loop: str
+
+    def __init__(self, loop: str) -> None:
+        super().__init__()
+        self.loop = loop
+
+    @override
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
+        if self.loop == "pitch_rate":
+            desired_state.pitch_rate = 0
+        else:
+            desired_state.pitch_angle = LEVEL_PITCH
+        if self.loop == "roll_rate":
+            desired_state.roll_rate = 0
+        else:
+            desired_state.bank_angle = 0
+
+def relay_test(conn: Client, settings: Settings, tuned: TunedControllers, loop: str, relay: Relay) -> str | None:
+    conn.space_center.quickload()
+    vessel: Vessel | None = find_vessel(conn, settings.vessel)
+    if vessel is None:
+        return None
+
+    constants: KRPCConstants = KRPCConstants(vessel)
+    telemetry_provider: KRPCTelemetryProvider = KRPCTelemetryProvider(conn, vessel, constants)
+    constraints: AircraftConstraints = AircraftConstraints(
+        min_speed=80, max_speed=250, stall_speed=70, max_gs=2.5, min_gs=-1, max_bank=30, max_pitch=20, min_pitch=-15
+    )
+    aircraft: Aircraft = Aircraft(telemetry_provider, KRPCControlProvider(vessel), constraints, tuned)
+
+    rate_controllers: list[Controller] = [PitchRate(), RollRate()]
+    if loop == "yaw_rate":
+        rate_controllers.append(YawDamper())
+    if loop == "speed":
+        rate_controllers.append(Speed(constants))
+    layers: list[Layer] = [
+        Layer([TuneSetpoints(loop)]),
+        Layer([IfSet(PitchAngle(), "pitch_angle"), IfSet(BankAngle(), "bank_angle")]),
+        Layer(rate_controllers),
+    ]
+    autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
+
+    telemetry: TelemetryFrame = telemetry_provider.get_telemetry()
+    _ = autopilot.set_waypoint(Waypoint(telemetry.latitude, telemetry.longitude, telemetry.altitude_msl, telemetry.tas, telemetry.heading))
+    start_time: float = telemetry.time
+
+    print(f"relay testing {loop} with amplitude {relay.amplitude}")
+    try:
+        while len(relay.cycles) < TUNE_SETTLE_CYCLES + TUNE_MEASURE_CYCLES and telemetry.time - start_time < TUNE_TIMEOUT:
+            telemetry = telemetry_provider.get_telemetry()
+            if telemetry.sample_age != 0.0:
+                continue
+
+            autopilot.update()
+    finally:
+        aircraft.control_provider.set_pitch(0)
+        aircraft.control_provider.set_roll(0)
+        aircraft.control_provider.set_yaw(0)
+
+    return vessel.name
+
+def zn_tune(settings: Settings) -> None:
+    tuning: type[TunedControllers] | None = find_tuning(settings.tuning)
+    if tuning is None or settings.loops is None:
+        return
+
+    conn: Client = krpc.connect(f"zn tune {settings.vessel or 'active vessel'}")
+    tuned: TunedControllers = tuning()
+    started: str = f"zn_tune_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
+
+    for loop in sorted(set(settings.loops), key=TUNE_ORDER.index):
+        field: str = PID_FIELDS[loop]
+        original: PID | ScaledPID = getattr(tuned, field)
+        scaled: bool = isinstance(original, ScaledPID)
+        output_scale: float = original.pid.output_scale if isinstance(original, ScaledPID) else original.output_scale
+        amplitude, hysteresis = RELAY[loop]
+        relay: Relay = Relay(amplitude, hysteresis, output_scale)
+        setattr(tuned, field, ScaledPID(relay, original.reference_dynamic_pressure) if isinstance(original, ScaledPID) else relay)
+
+        try:
+            vessel_name: str | None = relay_test(conn, settings, tuned, loop, relay)
+        except KeyboardInterrupt:
+            setattr(tuned, field, original)
+            break
+        if vessel_name is None:
+            return
+
+        measured: list[tuple[float, float, float]] = relay.cycles[TUNE_SETTLE_CYCLES:]
+        if len(measured) < TUNE_MEASURE_CYCLES:
+            print(f"{loop}: no steady oscillation within {TUNE_TIMEOUT}s ({len(relay.cycles)} cycles), try a bigger relay amplitude in RELAY")
+            setattr(tuned, field, original)
+            continue
+
+        tu: float = sum(c[0] for c in measured) / len(measured)
+        a: float = sum(c[1] for c in measured) / len(measured)
+        gain: float = output_scale * sum(c[2] for c in measured) / len(measured)
+        ku: float = 4 * amplitude / (pi * a)
+        kp: float = 0.6 * ku / gain
+        ki: float = 1.2 * ku / tu / gain
+        kd: float = 0.075 * ku * tu / gain
+        kw: float = 4 / tu
+
+        pid: PID = PID(kp=kp, kd=kd, ki=ki, kw=kw, output_scale=output_scale)
+        setattr(tuned, field, ScaledPID(pid, original.reference_dynamic_pressure) if isinstance(original, ScaledPID) else pid)
+
+        text: str = f"PID(kp={kp:.4g}, kd={kd:.4g}, ki={ki:.4g}, kw={kw:.4g}" + (f", output_scale={output_scale:g}" if output_scale != 1 else "") + ")"
+        print(f"{loop}: Ku {ku:.4g}  Tu {tu:.3f}s  bias {relay.bias:.3f}")
+        print(f"    {field}: PID | ScaledPID = {f'ScaledPID({text}, REFERENCE_DYNAMIC_PRESSURE)' if scaled else text}")
+
+        log_dir: Path = LOG_DIR / vessel_name
+        log_dir.mkdir(parents=True, exist_ok=True)
+        summary_path: Path = log_dir / "zn_tune_summary.csv"
+        new_file: bool = not summary_path.exists()
+        with open(summary_path, "a", newline="") as summary:
+            writer = csv.writer(summary)
+            if new_file:
+                writer.writerow(["run", "tuning", "pid", "relay_amplitude", "ku", "tu", "bias", "kp", "ki", "kd", "kw", "scaled"])
+            writer.writerow([started, tuning.__name__, loop, amplitude, ku, tu, relay.bias, kp, ki, kd, kw, scaled])
+
 def main() -> None:
     settings: Settings = get_arguments()
 
@@ -470,6 +613,9 @@ def main() -> None:
 
     if settings.command in ("flight_bench", "hold"):
         setup_autopilot(settings)
+
+    if settings.command == "zn_tune":
+        zn_tune(settings)
 
     if settings.graph_telemetry:
         graph_telemetry()

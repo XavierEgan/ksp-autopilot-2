@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from math import cos, radians, sin, tan
+from typing import override
 
 from core.Constants import Constants
 from core.TelemetryProvider import TelemetryFrame
@@ -96,6 +97,56 @@ class ScaledPID:
     def update(self, error: float, telemetry_frame: TelemetryFrame) -> float:
         scale: float = min(MAX_GAIN_SCALE, self.reference_dynamic_pressure / max(telemetry_frame.dynamic_pressure, 1e-9))
         return self.pid.update(error, telemetry_frame, scale)
+
+class Relay(PID):
+    amplitude: float
+    hysteresis: float
+    bias: float
+    high: bool
+    rise_time: float | None
+    cycle_min: float
+    cycle_max: float
+    cycle_output: float
+    cycle_scale: float
+    cycles: list[tuple[float, float, float]]
+
+    def __init__(self, amplitude: float, hysteresis: float, output_scale: float = 1.0) -> None:
+        super().__init__(output_scale=output_scale)
+        self.amplitude = amplitude
+        self.hysteresis = hysteresis
+        self.bias = 0.0
+        self.high = False
+        self.rise_time = None
+        self.cycles = []
+        self.reset_cycle()
+
+    def reset_cycle(self) -> None:
+        self.cycle_min = float("inf")
+        self.cycle_max = float("-inf")
+        self.cycle_output = 0.0
+        self.cycle_scale = 0.0
+
+    @override
+    def update(self, error: float, telemetry_frame: TelemetryFrame, scale: float = 1.0) -> float:
+        self.time += telemetry_frame.dt
+
+        if not self.high and error > self.hysteresis:
+            self.high = True
+            if self.rise_time is not None:
+                period: float = self.time - self.rise_time
+                self.cycles.append((period, (self.cycle_max - self.cycle_min) / 2, self.cycle_scale / period))
+                self.bias = self.cycle_output / period
+            self.rise_time = self.time
+            self.reset_cycle()
+        elif self.high and error < -self.hysteresis:
+            self.high = False
+
+        output: float = self.bias + (self.amplitude if self.high else -self.amplitude)
+        self.cycle_min = min(self.cycle_min, error)
+        self.cycle_max = max(self.cycle_max, error)
+        self.cycle_output += output * telemetry_frame.dt
+        self.cycle_scale += scale * telemetry_frame.dt
+        return output
 
 
 @dataclass

@@ -47,6 +47,6 @@ if __name__ == "__main__":
     logs: Path = Path(__file__).resolve().parent.parent / "logs"
     vessels: list[str] = sys.argv[1:] or [p.name for p in sorted(logs.iterdir()) if p.is_dir()]
     for vessel in vessels:
-        for summary_path in sorted((logs / vessel).glob("*_summary.csv")):
+        for summary_path in sorted((logs / vessel).glob("*_bench_summary.csv")):
             print(plot_vessel(summary_path))
     plt.show()
