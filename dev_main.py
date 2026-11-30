@@ -361,6 +361,8 @@ class PidGrapher(Controller):
     @override
     def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
         for name, (commanded, actual) in pid_pairs(self.settings, telemetry_frame, desired_state).items():
+            if name == "speed":
+                continue
             self.grapher.add_point(name, (telemetry_frame.time, commanded), "commanded")
             self.grapher.add_point(name, (telemetry_frame.time, actual), "actual")
             if name in self.controls.outputs:
@@ -422,8 +424,9 @@ def setup_autopilot(settings: Settings) -> None:
     recorder: PidRecorder = PidRecorder(settings, vessel.name)
     setpoints: BenchSetpoints | RateBenchSetpoints = RateBenchSetpoints(settings) if settings.rates else BenchSetpoints(settings)
     layers: list[Layer] = [Layer([setpoints]), Layer(angle_controllers), Layer(rate_controllers), Layer([recorder])]
-    if settings.graph_pids:
-        layers.append(Layer([PidGrapher(settings, controls, vessel.name)]))
+    pid_grapher: PidGrapher | None = PidGrapher(settings, controls, vessel.name) if settings.graph_pids else None
+    if pid_grapher is not None:
+        layers.append(Layer([pid_grapher]))
 
     autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
 
@@ -449,6 +452,14 @@ def setup_autopilot(settings: Settings) -> None:
         aircraft.control_provider.set_roll(0)
         aircraft.control_provider.set_yaw(0)
         recorder.close()
+
+    if pid_grapher is not None and pid_grapher.grapher.is_open():
+        pid_grapher.grapher.update()
+        print("Close the graph window to exit")
+        try:
+            pid_grapher.grapher.process.join()
+        except KeyboardInterrupt:
+            pass
 
 def main() -> None:
     settings: Settings = get_arguments()
