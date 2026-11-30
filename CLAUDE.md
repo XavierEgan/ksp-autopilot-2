@@ -9,11 +9,12 @@ Aircraft autopilot for Kerbal Space Program, driven over kRPC. Built as a cascad
 - Python 3.14 in `.venv/` (uses `typing.override`). Deps (no requirements file): `krpc`, `numpy`, `PyQt6`, `pyqtgraph`, `pytest`.
 - Tests: `.venv/bin/python -m pytest` (no KSP needed). `pyproject.toml` puts `src/` on the path, so imports are `from core.x import ...`.
 - Live runs need KSP open with the kRPC server running and a plane as the active vessel:
-  - `python dev_main.py flight_bench -r -p -y -t [-gp] [-g RANGE] [-a ALT] [-s SPEED]` steps roll/pitch setpoints (10s hold, 6s smoothstep), enables yaw damper/throttle, `-gp` live-graphs commanded/actual/output.
+  - `python dev_main.py flight_bench -r -p -y -t [-gp] [-g RANGE] [-a ALT] [-s SPEED]` loads the quicksave first, then steps roll/pitch setpoints (10s hold, 6s smoothstep), enables yaw damper/throttle, `-gp` live-graphs commanded/actual/output.
+  - `flight_bench -R` benches the rate loops alone: a rate doublet per enabled axis (`-r`: 10 deg/s to +-RANGE bank, `-p`: 3 deg/s to +-RANGE/2 pitch, 4s holds at zero rate) while the other axis is held level by its angle loop. Only the directly commanded rate is logged, to `rate_bench_summary.csv`.
   - `python dev_main.py hold` holds 3 deg pitch, 0 bank until Ctrl-C.
   - `flight_bench`/`hold` take `-v NAME` (one loaded vessel, default: active vessel) and `-c CLASS` (a `TunedControllers` class from `src/core/controllers/TunedControllers.py`, default `MediumAirliner`). To bench several planes at once, run one command per plane in separate terminals; vessel names must be unique in game.
   - `python dev_main.py -gt` live-graphs every telemetry field.
-- Bench runs write `logs/<vessel>/<run>.csv` (time, pid, commanded, actual, error) and append gains + RMS/max error per PID to `logs/<vessel>/flight_bench_summary.csv`. Use the summary to compare tuning runs.
+- Bench runs write `logs/<vessel>/<run>.csv` (time, pid, commanded, actual, error) and append gains + RMS/max error per PID to `logs/<vessel>/flight_bench_summary.csv` (or `rate_bench_summary.csv`). `python dev_tools/plot_summary.py [VESSEL]` graphs each summary's RMS/max error per run. Use the summary to compare tuning runs.
 
 # Architecture
 - `WaypointAutoPilot.update()` (`src/core/WaypointAutoPilot.py`): reads one `TelemetryFrame`, updates reached/missed status, makes a fresh `DesiredState`, then runs each `Layer` top-down. Each `Controller.update(telemetry, desired_state, control_provider, tuned_controllers)` reads setpoints the layer above wrote into `DesiredState` and writes setpoints for the layer below, or calls `ControlProvider` directly.

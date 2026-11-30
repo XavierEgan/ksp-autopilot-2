@@ -17,6 +17,10 @@ LOG_DIR: Path = Path(__file__).parent / "logs"
 STEP_HOLD_TIME: float = 10
 STEP_TRANSITION_TIME: float = 6
 LEVEL_PITCH: float = 3
+RATE_HOLD_TIME: float = 4
+RATE_TRANSITION_TIME: float = 0.5
+ROLL_BENCH_RATE: float = 10
+PITCH_BENCH_RATE: float = 3
 
 from dev_tools.grapher import ValueGrapher
 from adaptors.krpc.Constants import KRPCConstants
@@ -46,6 +50,7 @@ class Settings:
     yaw: bool = False
     throttle: bool = False
     graph_pids: bool = False
+    rates: bool = False
 
     altitude: float | None = None
     speed: float | None = None
@@ -65,6 +70,7 @@ def get_arguments() -> Settings:
     _ = flight_bench.add_argument("--yaw", "-y", action="store_true")
     _ = flight_bench.add_argument("--throttle", "-t", action="store_true")
     _ = flight_bench.add_argument("--graph-pids", "-gp", action="store_true")
+    _ = flight_bench.add_argument("--rates", "-R", action="store_true", help="step the rate loops directly, holding the other axis with its angle loop")
 
     _ = flight_bench.add_argument("--range", "-g", dest="rang", type=float, default=30)
     _ = flight_bench.add_argument("--altitude", "-a", type=float)
@@ -152,12 +158,69 @@ class BenchSetpoints(Controller):
         if self.settings.roll:
             desired_state.bank_angle = bank_angle
 
+class RateBenchSetpoints(Controller):
+    segments: list[tuple[str, float, float]]
+    start_time: float | None
+    finished: bool
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__()
+        self.segments = []
+        if settings.roll:
+            self.segments += self.doublet("roll_rate", ROLL_BENCH_RATE, settings.rang)
+        if settings.pitch:
+            self.segments += self.doublet("pitch_rate", PITCH_BENCH_RATE, settings.rang / 2)
+        self.start_time = None
+        self.finished = False
+
+    @staticmethod
+    def doublet(axis: str, rate: float, angle: float) -> list[tuple[str, float, float]]:
+        ramp: float = angle / rate
+        return [(axis, rate, ramp), (axis, 0, RATE_HOLD_TIME), (axis, -rate, 2 * ramp), (axis, 0, RATE_HOLD_TIME), (axis, rate, ramp), (axis, 0, RATE_HOLD_TIME)]
+
+    @override
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
+        if self.start_time is None:
+            self.start_time = telemetry_frame.time
+
+        elapsed: float = telemetry_frame.time - self.start_time
+        index: int = 0
+        while index < len(self.segments) - 1 and elapsed >= self.segments[index][2]:
+            elapsed -= self.segments[index][2]
+            index += 1
+        self.finished = index == len(self.segments) - 1 and elapsed >= self.segments[index][2]
+
+        axis, rate, _ = self.segments[index]
+        previous: float = self.segments[index - 1][1] if index > 0 and self.segments[index - 1][0] == axis else 0
+        x: float = min(1.0, elapsed / RATE_TRANSITION_TIME)
+        value: float = previous + (rate - previous) * x * x * (3 - 2 * x)
+        if axis == "roll_rate":
+            desired_state.roll_rate = value
+            desired_state.pitch_angle = LEVEL_PITCH
+        else:
+            desired_state.pitch_rate = value
+            desired_state.bank_angle = 0
+
+class IfSet(Controller):
+    inner: Controller
+    setpoint: str
+
+    def __init__(self, inner: Controller, setpoint: str) -> None:
+        super().__init__()
+        self.inner = inner
+        self.setpoint = setpoint
+
+    @override
+    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
+        if getattr(desired_state, self.setpoint) is not None:
+            self.inner.update(telemetry_frame, desired_state, control_provider, tuned_controllers)
+
 def pid_pairs(settings: Settings, telemetry_frame: TelemetryFrame, desired_state: DesiredState) -> dict[str, tuple[float, float]]:
     pairs: dict[str, tuple[float | None, float]] = {
-        "pitch_angle": (desired_state.pitch_angle, telemetry_frame.pitch),
-        "pitch_rate": (desired_state.pitch_rate, telemetry_frame.q),
-        "bank_angle": (desired_state.bank_angle, telemetry_frame.roll),
-        "roll_rate": (desired_state.roll_rate, telemetry_frame.p),
+        "pitch_angle": (None if settings.rates else desired_state.pitch_angle, telemetry_frame.pitch),
+        "pitch_rate": (None if settings.rates and desired_state.pitch_angle is not None else desired_state.pitch_rate, telemetry_frame.q),
+        "bank_angle": (None if settings.rates else desired_state.bank_angle, telemetry_frame.roll),
+        "roll_rate": (None if settings.rates and desired_state.bank_angle is not None else desired_state.roll_rate, telemetry_frame.p),
         "yaw_rate": (0.0 if settings.yaw else None, telemetry_frame.r),
         "speed": (desired_state.waypoint.speed if settings.throttle else None, telemetry_frame.tas),
     }
@@ -176,6 +239,7 @@ class PidRecorder(Controller):
     settings: Settings
     log_dir: Path
     vessel_name: str
+    bench: str
     started: str
     raw: TextIO
     tuned_controllers: TunedControllers | None
@@ -189,7 +253,8 @@ class PidRecorder(Controller):
         super().__init__()
         self.settings = settings
         self.vessel_name = vessel_name
-        self.started = f"{settings.command}_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
+        self.bench = "rate_bench" if settings.rates else "flight_bench"
+        self.started = f"{"rate_bench" if settings.rates else settings.command}_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
         self.log_dir = LOG_DIR / vessel_name
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.raw = open(self.log_dir / f"{self.started}.csv", "w", newline="", buffering=1)
@@ -221,7 +286,7 @@ class PidRecorder(Controller):
         if not self.samples or self.tuned_controllers is None or self.start_time is None:
             return
 
-        summary_path: Path = self.log_dir / "flight_bench_summary.csv"
+        summary_path: Path = self.log_dir / f"{self.bench}_summary.csv"
         new_file: bool = not summary_path.exists()
         duration: float = self.end_time - self.start_time
 
@@ -324,6 +389,8 @@ def setup_autopilot(settings: Settings) -> None:
         return
 
     conn: Client = krpc.connect(f"flight bench {settings.vessel or 'active vessel'}")
+    if settings.command == "flight_bench":
+        conn.space_center.quickload()
     vessel: Vessel | None = find_vessel(conn, settings.vessel)
     if vessel is None:
         return
@@ -338,10 +405,13 @@ def setup_autopilot(settings: Settings) -> None:
 
     angle_controllers: list[Controller] = []
     rate_controllers: list[Controller] = []
-    if settings.pitch:
+    if settings.rates:
+        angle_controllers += [IfSet(PitchAngle(), "pitch_angle"), IfSet(BankAngle(), "bank_angle")]
+        rate_controllers += [PitchRate(), RollRate()]
+    if settings.pitch and not settings.rates:
         angle_controllers.append(PitchAngle())
         rate_controllers.append(PitchRate())
-    if settings.roll:
+    if settings.roll and not settings.rates:
         angle_controllers.append(BankAngle())
         rate_controllers.append(RollRate())
     if settings.yaw:
@@ -350,7 +420,7 @@ def setup_autopilot(settings: Settings) -> None:
         rate_controllers.append(Speed(constants))
 
     recorder: PidRecorder = PidRecorder(settings, vessel.name)
-    setpoints: BenchSetpoints = BenchSetpoints(settings)
+    setpoints: BenchSetpoints | RateBenchSetpoints = RateBenchSetpoints(settings) if settings.rates else BenchSetpoints(settings)
     layers: list[Layer] = [Layer([setpoints]), Layer(angle_controllers), Layer(rate_controllers), Layer([recorder])]
     if settings.graph_pids:
         layers.append(Layer([PidGrapher(settings, controls, vessel.name)]))

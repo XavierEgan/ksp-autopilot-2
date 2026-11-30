@@ -1,0 +1,4 @@
+run,tuning,pid,kp,ki,kd,kw,scaled,rms_error,max_error,samples,duration
+rate_bench_2026-11-30_15-45-25,MediumSupersonicAirliner,roll_rate,0.25,0.0,0.0,0.0,True,2.3647730049737827,8.741326032717602,1177,56.0000000114087
+rate_bench_2026-11-30_15-45-25,MediumSupersonicAirliner,speed,0.05,0.01,0.0,20,False,9.286098832531673,21.628524780273438,2741,56.0000000114087
+rate_bench_2026-11-30_15-45-25,MediumSupersonicAirliner,pitch_rate,0.5,0.1,0.0,1,True,0.43650995735805004,1.3541310504949047,1564,56.0000000114087

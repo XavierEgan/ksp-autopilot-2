@@ -1,11 +1,55 @@
 from collections import deque
+from multiprocessing import Process, Queue
+from queue import Empty
 
 import numpy as np
 import pyqtgraph as pg
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QScrollArea
 
 
 class ValueGrapher:
+    pending: list[tuple[str, tuple[float, float], str | None]]
+    queue: "Queue[list[tuple[str, tuple[float, float], str | None]]]"
+    process: Process
+
+    def __init__(self, max_points: int, title: str = "", cols: int = 1, row_height: int = 200) -> None:
+        self.pending = []
+        self.queue = Queue()
+        self.process = Process(target=run_graph_window, args=(self.queue, max_points, title, cols, row_height), daemon=True)
+        self.process.start()
+
+    def add_point(self, graph: str, point: tuple[float, float], line: str | None = None) -> None:
+        self.pending.append((graph, point, line))
+
+    def update(self) -> None:
+        if self.pending and self.is_open():
+            self.queue.put(self.pending)
+        self.pending = []
+
+    def is_open(self) -> bool:
+        return self.process.is_alive()
+
+
+def run_graph_window(queue: "Queue[list[tuple[str, tuple[float, float], str | None]]]", max_points: int, title: str, cols: int, row_height: int) -> None:
+    window: GraphWindow = GraphWindow(max_points, title, cols, row_height)
+
+    def drain() -> None:
+        try:
+            while True:
+                for graph, point, line in queue.get_nowait():
+                    window.add_point(graph, point, line)
+        except Empty:
+            pass
+        window.update()
+
+    timer: QTimer = QTimer()
+    timer.timeout.connect(drain)
+    timer.start(50)
+    _ = window.app.exec()
+
+
+class GraphWindow:
     series: dict[str, dict[str, deque[tuple[float, float]]]]
     plots: dict[str, pg.PlotItem]
     curves: dict[tuple[str, str], pg.PlotDataItem]
@@ -55,11 +99,6 @@ class ValueGrapher:
                 curve.setData(data[:, 0], data[:, 1])
 
             plot.legend.setVisible(len(lines) > 1)
-
-        self.app.processEvents()
-
-    def is_open(self) -> bool:
-        return self.window.isVisible()
 
     def _add_plot(self, graph: str) -> pg.PlotItem:
         row, col = divmod(len(self.plots), self.cols)
