@@ -29,7 +29,7 @@ from core.controllers.PitchAngle import PitchAngle
 from core.controllers.PitchRate import PitchRate
 from core.controllers.RollRate import RollRate
 from core.controllers.Speed import Speed
-from core.controllers.TunedControllers import MediumAirliner
+import core.controllers.TunedControllers as tunings
 from core.controllers.YawDamper import YawDamper
 from core.kmath import PID, ScaledPID, Waypoint
 from core.TelemetryProvider import TelemetryFrame
@@ -51,6 +51,9 @@ class Settings:
     speed: float | None = None
     rang: float = 30
 
+    vessel: str | None = None
+    tuning: str = "MediumAirliner"
+
 def get_arguments() -> Settings:
     parser = argparse.ArgumentParser("dev tools for autopilot")
     _ = parser.add_argument("--graph_telemetry", "-gt", action="store_true")
@@ -67,7 +70,11 @@ def get_arguments() -> Settings:
     _ = flight_bench.add_argument("--altitude", "-a", type=float)
     _ = flight_bench.add_argument("--speed", "-s", type=float)
 
-    _ = commands.add_parser("hold", help=f"hold {LEVEL_PITCH} deg pitch and 0 deg roll until stopped")
+    hold = commands.add_parser("hold", help=f"hold {LEVEL_PITCH} deg pitch and 0 deg roll until stopped")
+
+    for command in (flight_bench, hold):
+        _ = command.add_argument("--vessel", "-v", help="name of the loaded vessel to fly (default: active vessel)")
+        _ = command.add_argument("--tuning", "-c", default="MediumAirliner", help="TunedControllers class to fly with")
 
     args = parser.parse_args()
 
@@ -167,6 +174,8 @@ PID_FIELDS: dict[str, str] = {
 
 class PidRecorder(Controller):
     settings: Settings
+    log_dir: Path
+    vessel_name: str
     started: str
     raw: TextIO
     tuned_controllers: TunedControllers | None
@@ -176,12 +185,14 @@ class PidRecorder(Controller):
     start_time: float | None
     end_time: float
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, vessel_name: str) -> None:
         super().__init__()
         self.settings = settings
+        self.vessel_name = vessel_name
         self.started = f"{settings.command}_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
-        LOG_DIR.mkdir(exist_ok=True)
-        self.raw = open(LOG_DIR / f"{self.started}.csv", "w", newline="", buffering=1)
+        self.log_dir = LOG_DIR / vessel_name
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.raw = open(self.log_dir / f"{self.started}.csv", "w", newline="", buffering=1)
         self.writer = csv.writer(self.raw)
         self.tuned_controllers = None
         self.writer.writerow(["time", "pid", "commanded", "actual", "error"])
@@ -210,20 +221,20 @@ class PidRecorder(Controller):
         if not self.samples or self.tuned_controllers is None or self.start_time is None:
             return
 
-        summary_path: Path = LOG_DIR / "flight_bench_summary.csv"
+        summary_path: Path = self.log_dir / "flight_bench_summary.csv"
         new_file: bool = not summary_path.exists()
         duration: float = self.end_time - self.start_time
 
         with open(summary_path, "a", newline="") as summary:
             writer = csv.writer(summary)
             if new_file:
-                writer.writerow(["run", "pid", "kp", "ki", "kd", "kw", "scaled", "rms_error", "max_error", "samples", "duration"])
+                writer.writerow(["run", "tuning", "pid", "kp", "ki", "kd", "kw", "scaled", "rms_error", "max_error", "samples", "duration"])
 
             for name, samples in self.samples.items():
                 controller: PID | ScaledPID = getattr(self.tuned_controllers, PID_FIELDS[name])
                 pid: PID = controller.pid if isinstance(controller, ScaledPID) else controller
                 rms: float = sqrt(self.squared_error[name] / samples)
-                writer.writerow([self.started, name, pid.kp, pid.ki, pid.kd, pid.kw, isinstance(controller, ScaledPID), rms, self.max_error[name], samples, duration])
+                writer.writerow([self.started, type(self.tuned_controllers).__name__, name, pid.kp, pid.ki, pid.kd, pid.kw, isinstance(controller, ScaledPID), rms, self.max_error[name], samples, duration])
                 print(f"{name:12} rms {rms:8.3f}  max {self.max_error[name]:8.3f}  ({samples} samples)")
 
 class RecordingControlProvider(ControlProvider):
@@ -275,11 +286,11 @@ class PidGrapher(Controller):
     grapher: ValueGrapher
     frames: int
 
-    def __init__(self, settings: Settings, controls: RecordingControlProvider) -> None:
+    def __init__(self, settings: Settings, controls: RecordingControlProvider, vessel_name: str) -> None:
         super().__init__()
         self.settings = settings
         self.controls = controls
-        self.grapher = ValueGrapher(1000, title="pids", cols=2)
+        self.grapher = ValueGrapher(1000, title=f"pids: {vessel_name}", cols=2)
         self.frames = 0
 
     @override
@@ -294,11 +305,27 @@ class PidGrapher(Controller):
         if self.frames % 10 == 0:
             self.grapher.update()
 
+def find_vessel(conn: Client, name: str | None) -> Vessel | None:
+    if name is None:
+        if conn.space_center.active_vessel is None:
+            print("You need to have an active vessel")
+        return conn.space_center.active_vessel
+
+    matches: list[Vessel] = [v for v in conn.space_center.vessels if v.name == name]
+    if len(matches) != 1:
+        print(f"Expected exactly one vessel named {name!r}, found {len(matches)}. Rename them in game so each is unique.")
+        return None
+    return matches[0]
+
 def setup_autopilot(settings: Settings) -> None:
-    conn: Client = krpc.connect("flight bench")
-    vessel: Vessel | None = conn.space_center.active_vessel
+    tuning: object = getattr(tunings, settings.tuning, None)
+    if not (isinstance(tuning, type) and issubclass(tuning, TunedControllers)) or tuning is TunedControllers:
+        print(f"Unknown tuning {settings.tuning!r} in core/controllers/TunedControllers.py")
+        return
+
+    conn: Client = krpc.connect(f"flight bench {settings.vessel or 'active vessel'}")
+    vessel: Vessel | None = find_vessel(conn, settings.vessel)
     if vessel is None:
-        print("You need to have an active vessel")
         return
 
     constants: KRPCConstants = KRPCConstants(vessel)
@@ -307,7 +334,7 @@ def setup_autopilot(settings: Settings) -> None:
         min_speed=80, max_speed=250, stall_speed=70, max_gs=2.5, min_gs=-1, max_bank=30, max_pitch=20, min_pitch=-15
     )
     controls: RecordingControlProvider = RecordingControlProvider(KRPCControlProvider(vessel))
-    aircraft: Aircraft = Aircraft(telemetry_provider, controls, constraints, MediumAirliner())
+    aircraft: Aircraft = Aircraft(telemetry_provider, controls, constraints, tuning())
 
     angle_controllers: list[Controller] = []
     rate_controllers: list[Controller] = []
@@ -322,11 +349,11 @@ def setup_autopilot(settings: Settings) -> None:
     if settings.throttle:
         rate_controllers.append(Speed(constants))
 
-    recorder: PidRecorder = PidRecorder(settings)
+    recorder: PidRecorder = PidRecorder(settings, vessel.name)
     setpoints: BenchSetpoints = BenchSetpoints(settings)
     layers: list[Layer] = [Layer([setpoints]), Layer(angle_controllers), Layer(rate_controllers), Layer([recorder])]
     if settings.graph_pids:
-        layers.append(Layer([PidGrapher(settings, controls)]))
+        layers.append(Layer([PidGrapher(settings, controls, vessel.name)]))
 
     autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
 

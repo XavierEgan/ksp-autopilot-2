@@ -32,7 +32,7 @@ class KRPCTelemetryProvider(TelemetryProvider):
         resources: Resources = vessel.resources
 
         self._constants: Constants = constants
-        self._gear_height: float = vessel.bounding_box(vessel.reference_frame).max[2]
+        self._gear_height: float = vessel.bounding_box(vessel.reference_frame)[1][2]
 
         self._time: Stream = conn.add_stream(getattr, conn.space_center, "ut")
         self._situation: Stream = conn.add_stream(getattr, vessel, "situation")
