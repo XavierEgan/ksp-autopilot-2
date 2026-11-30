@@ -582,15 +582,12 @@ def zn_tune(settings: Settings) -> None:
         a: float = sum(c[1] for c in measured) / len(measured)
         gain: float = output_scale * sum(c[2] for c in measured) / len(measured)
         ku: float = 4 * amplitude / (pi * a)
-        kp: float = 0.6 * ku / gain
-        ki: float = 1.2 * ku / tu / gain
-        kd: float = 0.075 * ku * tu / gain
-        kw: float = 4 / tu
 
-        pid: PID = PID(kp=kp, kd=kd, ki=ki, kw=kw, output_scale=output_scale)
+        pid: PID = PID.from_zn(ku / gain, tu, output_scale=output_scale)
+        kp, ki, kd, kw = pid.kp, pid.ki, pid.kd, pid.kw
         setattr(tuned, field, ScaledPID(pid, original.reference_dynamic_pressure) if isinstance(original, ScaledPID) else pid)
 
-        text: str = f"PID(kp={kp:.4g}, kd={kd:.4g}, ki={ki:.4g}, kw={kw:.4g}" + (f", output_scale={output_scale:g}" if output_scale != 1 else "") + ")"
+        text: str = f"PID.from_zn(ku={ku / gain:.4g}, tu={tu:.4g}" + (f", output_scale={output_scale:g}" if output_scale != 1 else "") + ")"
         print(f"{loop}: Ku {ku:.4g}  Tu {tu:.3f}s  bias {relay.bias:.3f}")
         print(f"    {field}: PID | ScaledPID = {f'ScaledPID({text}, REFERENCE_DYNAMIC_PRESSURE)' if scaled else text}")
 

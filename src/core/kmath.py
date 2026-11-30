@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 from math import cos, radians, sin, tan
-from typing import override
+from typing import Literal, Self, override
 
 from core.Constants import Constants
 from core.TelemetryProvider import TelemetryFrame
 
 MAX_GAIN_SCALE: float = 4
+D_FILTER_TAU: float = 0.08
+ZN_RULES: dict[str, tuple[float, float, float]] = {"pid": (0.6, 2.0, 0.125), "pi": (0.45, 1.2, 0.0)}
 
 
 def clamp_angle(min: float, max: float, angle: float) -> float:
@@ -65,8 +67,9 @@ class PID:
     integral: float
     time: float
     derivative: Derivative
+    d_filter: LowPass
 
-    def __init__(self, kp: float = 0.0, kd: float = 0.0, ki: float = 0.0, kw: float = 0.0, output_scale: float = 1.0) -> None:
+    def __init__(self, kp: float = 0.0, kd: float = 0.0, ki: float = 0.0, kw: float = 0.0, output_scale: float = 1.0, d_tau: float = D_FILTER_TAU) -> None:
         self.kp = kp
         self.kd = kd
         self.ki = ki
@@ -76,11 +79,18 @@ class PID:
         self.integral = 0.0
         self.time = 0.0
         self.derivative = Derivative()
+        self.d_filter = LowPass(d_tau)
+
+    @classmethod
+    def from_zn(cls, ku: float, tu: float, rule: Literal["pid", "pi"] = "pid", output_scale: float = 1.0) -> Self:
+        kp_ratio, ki_ratio, kd_ratio = ZN_RULES[rule]
+        kp: float = kp_ratio * ku
+        return cls(kp=kp, ki=kp * ki_ratio / tu, kd=kp * kd_ratio * tu, kw=4 / tu, output_scale=output_scale)
 
     def update(self, error: float, telemetry_frame: TelemetryFrame, scale: float = 1.0) -> float:
         self.time += telemetry_frame.dt
 
-        unsaturated: float = scale * (self.kp * error + self.integral + self.kd * self.derivative((self.time, error)))
+        unsaturated: float = scale * (self.kp * error + self.integral + self.kd * self.d_filter((self.time, self.derivative((self.time, error)))))
         output: float = max(-1.0, min(1.0, unsaturated))
         self.integral += (self.ki * error + self.kw * (output - unsaturated) / scale) * telemetry_frame.dt
 
