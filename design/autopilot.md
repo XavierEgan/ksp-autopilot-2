@@ -1,22 +1,4 @@
-The control layers should be split up
-
-First layer:
- - pitch_rate
- - roll_rate
- - yaw_damper
-
-Second layer:
- - pitch_angle
- - bank_angle
-
-Third layer:
- - TECS (directly sets thrust)
- - heading
-
 each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
-
-the scope of waypointautopilot is specifically to get to a waypoint, and attempt to meet it at the correct velocity, heading, altitude, latitude and longitude
-
 
 ```mermaid
 flowchart 
@@ -92,21 +74,20 @@ classDiagram
         +update(telemetry: TelemetryFrame, desired_state: DesiredState)
     }
 
-    class WaypointAutoPilot {
+    class AutoPilot {
+        <<abstract>>
         -aircraft: Aircraft
-        -waypoint: Waypoint
         -layers: list[Layer]
         -logger: Logger
-        +set_waypoint(waypoint: Waypoint) void
-        +update()
+        +update()*
     }
 
-    WaypointAutoPilot *-- Layer
-    WaypointAutoPilot o-- Aircraft
-    WaypointAutoPilot o-- Waypoint
+    AutoPilot *-- Layer
+    AutoPilot o-- Aircraft
+    AutoPilot o-- Waypoint
     Aircraft *-- AircraftConstraints
     Layer *-- Controller
-    DesiredState <.. WaypointAutoPilot : creates
+    DesiredState <.. AutoPilot : creates
     Controller ..> DesiredState : reads/writes
     Waypoint ..> WaypointCompletionReport : returns
 ```
