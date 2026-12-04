@@ -1,11 +1,12 @@
 each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
 
+Implimentation of AutoPilot change how update initializes 
+
 ```mermaid
 flowchart 
     KRPC_Plane_Control <--> First_Layer
     First_Layer <--[sets]--> SecondLayer
-    SecondLayer <--[sets]--> WaypointAutoPilot
-
+    SecondLayer <--[sets]--> AutoPilot
 ```
 
 ```mermaid
