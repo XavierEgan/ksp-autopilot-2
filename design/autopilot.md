@@ -1,18 +1,19 @@
 
 
 ```mermaid
-flowchart 
-    KRPC_Plane_Control <--> First_Layer
-    First_Layer <--[sets]--> SecondLayer
-    SecondLayer <--[sets]--> Mode
+flowchart TD
+    Mode -->|sets| Second_Layer
+    Second_Layer -->|sets| First_Layer
+    First_Layer -->|sets| ControlProvider
 ```
 
 ```mermaid
 classDiagram
     class Aircraft {
         +telemetry_provider: TelemetryProvider
-        +constraints: AircraftConstraints
         +control_provider: ControlProvider
+        +constraints: AircraftConstraints
+        +tuned_controllers: TunedControllers
     }
 
     class AircraftConstraints {
@@ -24,52 +25,41 @@ classDiagram
         +max_gs: float
         +min_gs: float
 
-        + max_bank: float
+        +max_bank: float
 
-        + max_pitch: float
-        + min_pitch: float
-
+        +max_pitch: float
+        +min_pitch: float
     }
 
     class DesiredState {
         <<dataclass>>
-        +pitch_rate: float
-        +roll_rate: float
-        +pitch_angle: float
-        +bank_angle: float
-        +altitude: float
-        +speed: float
-        +heading: float
+        +waypoint: Waypoint
+        +pitch_angle: float | None
+        +bank_angle: float | None
+        +pitch_rate: float | None
+        +roll_rate: float | None
     }
 
     class Controller {
         <<abstract>>
         -logger: Logger
 
-        +update(telemetry: TelemetryFrame, desired_state: DesiredState)*
+        +update(telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers)*
     }
 
     class Layer {
-        -controllers: List[Controller]
+        -controllers: list[Controller]
         -logger: Logger
-        +update(telemetry: TelemetryFrame, desired_state: DesiredState)
+        +update(telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers)
     }
 
     class Mode {
         <<abstract>>
         -aircraft: Aircraft
-        -layers: list[Layer]
+        -constants: Constants
+        -layers_top_down: list[Layer]
         -logger: Logger
         +update()*
-    }
-
-
-    class WaypointCompletionReport {
-        <<dataclass>>
-        +latitude: bool
-        +longitude: bool
-        +altitude: bool
-        +velocity: bool
     }
 
     class Waypoint {
@@ -77,39 +67,52 @@ classDiagram
         +latitude: float
         +longitude: float
         +altitude: float
-        +velocity: float
-
-        +at_waypoint(telemetry: TelemetryFrame) WaypointCompletionReport
+        +speed: float
+        +heading: float
+        +lead_radii: float
     }
 
     class WaypointMode {
-        +waypoint: Waypoint
+        +waypoint: Waypoint | None
+        +reached: bool | None
+        +set_waypoint(waypoint: Waypoint) bool
+        +at_waypoint() bool
+        +missed_waypoint() bool
     }
 
     class TakeoffMode {
 
     }
 
+    class LandingMode {
+
+    }
+
     Mode *-- Layer
     Mode o-- Aircraft
 
-    Mode --|> WaypointMode
+    WaypointMode --|> Mode
+    TakeoffMode --|> Mode
+    LandingMode --|> Mode
     WaypointMode o-- Waypoint
 
     Aircraft *-- AircraftConstraints
     Layer *-- Controller
     DesiredState <.. Mode : creates
     Controller ..> DesiredState : reads/writes
-    Waypoint ..> WaypointCompletionReport : returns
 ```
 
 ## `Mode`
-each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
+Planned abstract base class. Only `WaypointMode` exists so far, and it does not subclass anything yet.
 
-Implimentation of Mode change how update initializes `DesiredState`
+Each layer can strictly only access the layer below and above itself. Each controller in the layers must be independent (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttle. Without this we would have to move it down two layers for no reason)
+
+Implementations of Mode change how update initializes `DesiredState`
+
+Not designed yet: what switches between modes, and when `WaypointMode` hands over to `LandingMode`.
 
 ## `TakeoffMode`
-handles flight from loading in untill a set altitude.
+handles flight from loading in until a set altitude.
 scope:
  - set up aircraft for takeoff
     - flaps
@@ -133,10 +136,10 @@ scope:
 
 ## Appendix:
 ### Problem 1:
-Problem: IDK how to pass output from the prevous layer into the input of the next layer cleanly
-I would idealy like the number of things in each layer easily
+Problem: IDK how to pass output from the previous layer into the input of the next layer cleanly
+I would ideally like to change the number of things in each layer easily
 
-solution 1: write output from previous layer intto dict and pass it to next layer
+solution 1: write output from previous layer into dict and pass it to next layer
  - Pros:
     - Easy to write
  - Cons: 
@@ -146,7 +149,7 @@ solution 2: put a setpoint on each Controller and make the layers set them autom
  - Pros:
     - not much lol
  - Cons:
-    - everything becomes dependant on everything else
+    - everything becomes dependent on everything else
     - harder to set up
 
 solution 3: make a DesiredState class with fields for like pitch rate, yaw rate, thrust etc
