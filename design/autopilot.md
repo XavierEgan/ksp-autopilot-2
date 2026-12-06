@@ -1,12 +1,10 @@
-each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
 
-Implimentation of AutoPilot change how update initializes 
 
 ```mermaid
 flowchart 
     KRPC_Plane_Control <--> First_Layer
     First_Layer <--[sets]--> SecondLayer
-    SecondLayer <--[sets]--> AutoPilot
+    SecondLayer <--[sets]--> Mode
 ```
 
 ```mermaid
@@ -33,24 +31,6 @@ classDiagram
 
     }
 
-    class WaypointCompletionReport {
-        <<dataclass>>
-        +latitude: bool
-        +longitude: bool
-        +altitude: bool
-        +velocity: bool
-    }
-
-    class Waypoint {
-        <<dataclass>>
-        +latitude: float
-        +longitude: float
-        +altitude: float
-        +velocity: float
-
-        +at_waypoint(telemetry: TelemetryFrame) WaypointCompletionReport
-    }
-
     class DesiredState {
         <<dataclass>>
         +pitch_rate: float
@@ -75,7 +55,7 @@ classDiagram
         +update(telemetry: TelemetryFrame, desired_state: DesiredState)
     }
 
-    class AutoPilot {
+    class Mode {
         <<abstract>>
         -aircraft: Aircraft
         -layers: list[Layer]
@@ -83,15 +63,73 @@ classDiagram
         +update()*
     }
 
-    AutoPilot *-- Layer
-    AutoPilot o-- Aircraft
-    AutoPilot o-- Waypoint
+
+    class WaypointCompletionReport {
+        <<dataclass>>
+        +latitude: bool
+        +longitude: bool
+        +altitude: bool
+        +velocity: bool
+    }
+
+    class Waypoint {
+        <<dataclass>>
+        +latitude: float
+        +longitude: float
+        +altitude: float
+        +velocity: float
+
+        +at_waypoint(telemetry: TelemetryFrame) WaypointCompletionReport
+    }
+
+    class WaypointMode {
+        +waypoint: Waypoint
+    }
+
+    class TakeoffMode {
+
+    }
+
+    Mode *-- Layer
+    Mode o-- Aircraft
+
+    Mode --|> WaypointMode
+    WaypointMode o-- Waypoint
+
     Aircraft *-- AircraftConstraints
     Layer *-- Controller
-    DesiredState <.. AutoPilot : creates
+    DesiredState <.. Mode : creates
     Controller ..> DesiredState : reads/writes
     Waypoint ..> WaypointCompletionReport : returns
 ```
+
+## `Mode`
+each layer can strictly only acccess the layer below and above itself. Each controlelr in the layers must be indpendant (that is the output of one does not depend on the output of another). However any layer can set a control if and only if no layers below it set it (example is TECS directly setting throttole. Without this we would have to move it down two layers for no reason)
+
+Implimentation of Mode change how update initializes `DesiredState`
+
+## `TakeoffMode`
+handles flight from loading in untill a set altitude.
+scope:
+ - set up aircraft for takeoff
+    - flaps
+    - brakes (off)
+    - engines (on)
+ - maintain centerline
+ - rotate at vr
+
+## `WaypointMode`
+handles flight from when we reach the set altitude
+scope:
+ - follows the currently set waypoint
+
+## `LandingMode`
+handles final, flare and rollout
+scope:
+ - maintain extended centerline
+ - maintain glide slope
+ - reach landing speed at runway threshold
+
 
 ## Appendix:
 ### Problem 1:

@@ -4,7 +4,7 @@ from core.Aircraft import Aircraft, AircraftConstraints
 from core.Constants import Constants
 from core.kmath import Waypoint
 from core.TelemetryProvider import TelemetryFrame, TelemetryProvider
-from core.WaypointAutoPilot import WaypointAutoPilot
+from core.WaypointMode import WaypointMode
 
 
 class KerbinConstants(Constants):
@@ -23,87 +23,87 @@ class FakeTelemetry(TelemetryProvider):
 WAYPOINT: Waypoint = Waypoint(latitude=0, longitude=0, altitude=1000, speed=100, heading=0)
 
 
-def make_autopilot() -> tuple[WaypointAutoPilot, FakeTelemetry]:
+def make_mode() -> tuple[WaypointMode, FakeTelemetry]:
     telemetry: FakeTelemetry = FakeTelemetry()
     constraints: AircraftConstraints = AircraftConstraints(0, 0, 0, 0, 0, 30, 0, 0)
-    autopilot: WaypointAutoPilot = WaypointAutoPilot(Aircraft(telemetry, None, constraints, None), KerbinConstants(), [])
+    mode: WaypointMode = WaypointMode(Aircraft(telemetry, None, constraints, None), KerbinConstants(), [])
     telemetry.frame = replace(telemetry.frame, latitude=-0.1, altitude_msl=1000, tas=100, track=0)
-    autopilot.set_waypoint(WAYPOINT)
-    return autopilot, telemetry
+    mode.set_waypoint(WAYPOINT)
+    return mode, telemetry
 
 def test_neither_before_crossing() -> None:
-    autopilot, _ = make_autopilot()
-    autopilot.update()
+    mode, _ = make_mode()
+    mode.update()
 
-    assert not autopilot.at_waypoint()
-    assert not autopilot.missed_waypoint()
+    assert not mode.at_waypoint()
+    assert not mode.missed_waypoint()
 
 def test_reached_when_crossing_within_tolerance() -> None:
-    autopilot, telemetry = make_autopilot()
+    mode, telemetry = make_mode()
     telemetry.frame = replace(telemetry.frame, latitude=0.0001)
-    autopilot.update()
+    mode.update()
 
-    assert autopilot.at_waypoint()
-    assert not autopilot.missed_waypoint()
+    assert mode.at_waypoint()
+    assert not mode.missed_waypoint()
 
 def test_missed_when_crossing_at_wrong_altitude() -> None:
-    autopilot, telemetry = make_autopilot()
+    mode, telemetry = make_mode()
     telemetry.frame = replace(telemetry.frame, latitude=0.0001, altitude_msl=2000)
-    autopilot.update()
+    mode.update()
 
-    assert autopilot.missed_waypoint()
-    assert not autopilot.at_waypoint()
+    assert mode.missed_waypoint()
+    assert not mode.at_waypoint()
 
 def test_result_is_kept_after_crossing() -> None:
-    autopilot, telemetry = make_autopilot()
+    mode, telemetry = make_mode()
     telemetry.frame = replace(telemetry.frame, latitude=0.0001)
-    autopilot.update()
+    mode.update()
     telemetry.frame = replace(telemetry.frame, latitude=0.05, altitude_msl=2000)
-    autopilot.update()
+    mode.update()
 
-    assert autopilot.at_waypoint()
+    assert mode.at_waypoint()
 
 def test_new_waypoint_resets_result() -> None:
-    autopilot, telemetry = make_autopilot()
+    mode, telemetry = make_mode()
     telemetry.frame = replace(telemetry.frame, latitude=0.0001)
-    autopilot.update()
+    mode.update()
     telemetry.frame = replace(telemetry.frame, latitude=-0.1)
-    autopilot.set_waypoint(WAYPOINT)
+    mode.set_waypoint(WAYPOINT)
 
-    assert not autopilot.at_waypoint()
-    assert not autopilot.missed_waypoint()
+    assert not mode.at_waypoint()
+    assert not mode.missed_waypoint()
 
 def test_lead_radii_checks_before_crossing() -> None:
-    autopilot, telemetry = make_autopilot()
-    autopilot.set_waypoint(replace(WAYPOINT, lead_radii=0.5))
-    autopilot.update()
+    mode, telemetry = make_mode()
+    mode.set_waypoint(replace(WAYPOINT, lead_radii=0.5))
+    mode.update()
 
-    assert not autopilot.at_waypoint()
+    assert not mode.at_waypoint()
 
     telemetry.frame = replace(telemetry.frame, latitude=-0.005)
-    autopilot.update()
+    mode.update()
 
-    assert autopilot.at_waypoint()
+    assert mode.at_waypoint()
 
 def test_not_missed_inside_lead_until_past() -> None:
-    autopilot, telemetry = make_autopilot()
-    autopilot.set_waypoint(replace(WAYPOINT, lead_radii=0.5))
+    mode, telemetry = make_mode()
+    mode.set_waypoint(replace(WAYPOINT, lead_radii=0.5))
     telemetry.frame = replace(telemetry.frame, latitude=-0.005, altitude_msl=2000)
-    autopilot.update()
+    mode.update()
 
-    assert not autopilot.missed_waypoint()
+    assert not mode.missed_waypoint()
 
     telemetry.frame = replace(telemetry.frame, latitude=0.0001)
-    autopilot.update()
+    mode.update()
 
-    assert autopilot.missed_waypoint()
+    assert mode.missed_waypoint()
 
 def test_reached_if_fixed_inside_lead() -> None:
-    autopilot, telemetry = make_autopilot()
-    autopilot.set_waypoint(replace(WAYPOINT, lead_radii=0.5))
+    mode, telemetry = make_mode()
+    mode.set_waypoint(replace(WAYPOINT, lead_radii=0.5))
     telemetry.frame = replace(telemetry.frame, latitude=-0.005, altitude_msl=2000)
-    autopilot.update()
+    mode.update()
     telemetry.frame = replace(telemetry.frame, latitude=-0.004, altitude_msl=1000)
-    autopilot.update()
+    mode.update()
 
-    assert autopilot.at_waypoint()
+    assert mode.at_waypoint()

@@ -5,7 +5,7 @@ from core.Aircraft import TunedControllers
 from core.Constants import Constants
 from core.ControlProvider import ControlProvider
 from core.TelemetryProvider import TelemetryFrame
-from core.WaypointAutoPilot import Controller, DesiredState
+from core.Layer import Controller, DesiredState
 
 
 class Speed(Controller):

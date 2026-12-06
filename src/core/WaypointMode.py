@@ -1,12 +1,8 @@
-
-
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from math import radians, tan
 
-from core.ControlProvider import ControlProvider
-from core.Aircraft import Aircraft, TunedControllers
+from core.Aircraft import Aircraft
 from core.Constants import Constants
+from core.Layer import DesiredState, Layer
 from core.kmath import Waypoint, clamp_angle, track_errors, turn_radius
 from core.Logger import Logger
 from core.TelemetryProvider import TelemetryFrame
@@ -21,39 +17,7 @@ WAYPOINT_ALTITUDE: float = 50
 WAYPOINT_SPEED: float = 10
 WAYPOINT_HEADING: float = 10
 
-@dataclass
-class DesiredState:
-    waypoint: Waypoint
-
-    pitch_angle: float | None = None
-    bank_angle: float | None = None
-
-    pitch_rate: float | None = None
-    roll_rate: float | None = None
-
-class Controller(ABC):
-    logger: Logger
-
-    def __init__(self) -> None:
-        self.logger = Logger(type(self).__name__)
-
-    @abstractmethod
-    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
-        pass
-
-class Layer:
-    controllers: list[Controller]
-    logger: Logger
-
-    def __init__(self, controllers: list[Controller]) -> None:
-        self.controllers = controllers
-        self.logger = Logger(type(self).__name__)
-
-    def update(self, telemetry_frame: TelemetryFrame, desired_state: DesiredState, control_provider: ControlProvider, tuned_controllers: TunedControllers) -> None:
-        for controller in self.controllers:
-            controller.update(telemetry_frame, desired_state, control_provider, tuned_controllers)
-
-class WaypointAutoPilot:
+class WaypointMode:
     '''
     Attempts to fly self.aircraft to self.waypoint (at the correct altitude, velocity and heading) while abiding by aircraft.constraints
     Note: The autopilot will immidiently try to fly the speed specified on the waypont, it wont inteligently speed up if the waypoint is further away

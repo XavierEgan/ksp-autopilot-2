@@ -4,7 +4,7 @@ from core.Aircraft import TunedControllers
 from core.ControlProvider import ControlProvider
 from core.kmath import clamp_angle
 from core.TelemetryProvider import TelemetryFrame
-from core.WaypointAutoPilot import Controller, DesiredState
+from core.Layer import Controller, DesiredState
 
 
 class BankAngle(Controller):

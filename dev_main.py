@@ -49,7 +49,8 @@ import core.controllers.TunedControllers as tunings
 from core.controllers.YawDamper import YawDamper
 from core.kmath import PID, Relay, ScaledPID, Waypoint
 from core.TelemetryProvider import TelemetryFrame
-from core.WaypointAutoPilot import Controller, DesiredState, Layer, WaypointAutoPilot
+from core.Layer import Controller, DesiredState, Layer
+from core.WaypointMode import WaypointMode
 
 
 @dataclass
@@ -451,10 +452,10 @@ def setup_autopilot(settings: Settings) -> None:
     if pid_grapher is not None:
         layers.append(Layer([pid_grapher]))
 
-    autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
+    mode: WaypointMode = WaypointMode(aircraft, constants, layers)
 
     telemetry: TelemetryFrame = telemetry_provider.get_telemetry()
-    _ = autopilot.set_waypoint(Waypoint(
+    _ = mode.set_waypoint(Waypoint(
         latitude=telemetry.latitude,
         longitude=telemetry.longitude,
         altitude=telemetry.altitude_msl if settings.altitude is None else settings.altitude,
@@ -467,7 +468,7 @@ def setup_autopilot(settings: Settings) -> None:
             if telemetry_provider.get_telemetry().sample_age != 0.0:
                 continue
 
-            autopilot.update()
+            mode.update()
     except KeyboardInterrupt:
         pass
     finally:
@@ -525,10 +526,10 @@ def relay_test(conn: Client, settings: Settings, tuned: TunedControllers, loop: 
         Layer([IfSet(PitchAngle(), "pitch_angle"), IfSet(BankAngle(), "bank_angle")]),
         Layer(rate_controllers),
     ]
-    autopilot: WaypointAutoPilot = WaypointAutoPilot(aircraft, constants, layers)
+    mode: WaypointMode = WaypointMode(aircraft, constants, layers)
 
     telemetry: TelemetryFrame = telemetry_provider.get_telemetry()
-    _ = autopilot.set_waypoint(Waypoint(telemetry.latitude, telemetry.longitude, telemetry.altitude_msl, telemetry.tas, telemetry.heading))
+    _ = mode.set_waypoint(Waypoint(telemetry.latitude, telemetry.longitude, telemetry.altitude_msl, telemetry.tas, telemetry.heading))
     start_time: float = telemetry.time
 
     print(f"relay testing {loop} with amplitude {relay.amplitude}")
@@ -538,7 +539,7 @@ def relay_test(conn: Client, settings: Settings, tuned: TunedControllers, loop: 
             if telemetry.sample_age != 0.0:
                 continue
 
-            autopilot.update()
+            mode.update()
     finally:
         aircraft.control_provider.set_pitch(0)
         aircraft.control_provider.set_roll(0)
