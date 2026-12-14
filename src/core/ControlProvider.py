@@ -15,6 +15,9 @@ class ControlProvider(ABC):
     def set_throttle(self, value: float) -> None: pass
 
     @abstractmethod
+    def activate_engines(self) -> None: pass
+
+    @abstractmethod
     def deploy_gear(self) -> None: pass
 
     @abstractmethod

@@ -27,6 +27,11 @@ class KRPCControlProvider(ControlProvider):
         self.vessel.control.throttle = value
 
     @override
+    def activate_engines(self) -> None:
+        for engine in self.vessel.parts.engines:
+            engine.active = True
+
+    @override
     def deploy_gear(self) -> None:
         self.vessel.control.gear = True
 

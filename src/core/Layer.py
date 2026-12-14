@@ -17,6 +17,7 @@ class DesiredState:
 
     pitch_rate: float | None = None
     roll_rate: float | None = None
+    yaw_rate: float | None = None
 
 class Controller(ABC):
     logger: Logger

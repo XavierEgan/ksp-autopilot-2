@@ -41,6 +41,7 @@ from adaptors.krpc.TelemetryProvider import KRPCTelemetryProvider
 from core.Aircraft import Aircraft, AircraftConstraints, TunedControllers
 from core.ControlProvider import ControlProvider
 from core.controllers.BankAngle import BankAngle
+from core.controllers.Centerline import Centerline
 from core.controllers.PitchAngle import PitchAngle
 from core.controllers.PitchRate import PitchRate
 from core.controllers.RollRate import RollRate
@@ -50,6 +51,7 @@ from core.controllers.YawDamper import YawDamper
 from core.kmath import PID, Relay, ScaledPID, Waypoint
 from core.TelemetryProvider import TelemetryFrame
 from core.Layer import Controller, DesiredState, Layer
+from core.TakeoffMode import TakeoffMode
 from core.WaypointMode import WaypointMode
 
 
@@ -96,7 +98,10 @@ def get_arguments() -> Settings:
     zn_tune = commands.add_parser("zn_tune", help="Ziegler-Nichols tune the chosen loops using relay feedback, quickloading before each one")
     _ = zn_tune.add_argument("loops", nargs="+", choices=TUNE_ORDER)
 
-    for command in (flight_bench, hold, zn_tune):
+    takeoff = commands.add_parser("takeoff", help="take off along the current heading and climb to altitude")
+    _ = takeoff.add_argument("--altitude", "-a", type=float, default=1000)
+
+    for command in (flight_bench, hold, zn_tune, takeoff):
         _ = command.add_argument("--vessel", "-v", help="name of the loaded vessel to fly (default: active vessel)")
         _ = command.add_argument("--tuning", "-c", default="MediumAirliner", help="TunedControllers class to fly with")
 
@@ -346,6 +351,10 @@ class RecordingControlProvider(ControlProvider):
     def set_throttle(self, value: float) -> None:
         self.outputs["speed"] = value
         self.inner.set_throttle(value)
+
+    @override
+    def activate_engines(self) -> None:
+        self.inner.activate_engines()
 
     @override
     def deploy_gear(self) -> None:
@@ -602,6 +611,43 @@ def zn_tune(settings: Settings) -> None:
                 writer.writerow(["run", "tuning", "pid", "relay_amplitude", "ku", "tu", "bias", "kp", "ki", "kd", "kw", "scaled"])
             writer.writerow([started, tuning.__name__, loop, amplitude, ku, tu, relay.bias, kp, ki, kd, kw, scaled])
 
+def takeoff(settings: Settings) -> None:
+    tuning: type[TunedControllers] | None = find_tuning(settings.tuning)
+    if tuning is None or settings.altitude is None:
+        return
+
+    conn: Client = krpc.connect(f"takeoff {settings.vessel or 'active vessel'}")
+    vessel: Vessel | None = find_vessel(conn, settings.vessel)
+    if vessel is None:
+        return
+
+    constants: KRPCConstants = KRPCConstants(vessel)
+    telemetry_provider: KRPCTelemetryProvider = KRPCTelemetryProvider(conn, vessel, constants)
+    constraints: AircraftConstraints = AircraftConstraints(
+        min_speed=80, max_speed=250, stall_speed=70, max_gs=2.5, min_gs=-1, max_bank=30, max_pitch=20, min_pitch=-15
+    )
+    aircraft: Aircraft = Aircraft(telemetry_provider, KRPCControlProvider(vessel), constraints, tuning())
+    layers: list[Layer] = [
+        Layer([PitchAngle(), BankAngle(), Centerline(constants)]),
+        Layer([PitchRate(), RollRate(), YawDamper(), Speed(constants)]),
+    ]
+    mode: TakeoffMode = TakeoffMode(aircraft, constants, layers, settings.altitude)
+    mode.start()
+
+    try:
+        while not mode.at_altitude():
+            if telemetry_provider.get_telemetry().sample_age != 0.0:
+                continue
+
+            mode.update()
+        print(f"reached {settings.altitude} m")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        aircraft.control_provider.set_pitch(0)
+        aircraft.control_provider.set_roll(0)
+        aircraft.control_provider.set_yaw(0)
+
 def main() -> None:
     settings: Settings = get_arguments()
 
@@ -611,6 +657,9 @@ def main() -> None:
 
     if settings.command in ("flight_bench", "hold"):
         setup_autopilot(settings)
+
+    if settings.command == "takeoff":
+        takeoff(settings)
 
     if settings.command == "zn_tune":
         zn_tune(settings)

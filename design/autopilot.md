@@ -38,6 +38,7 @@ classDiagram
         +bank_angle: float | None
         +pitch_rate: float | None
         +roll_rate: float | None
+        +yaw_rate: float | None
     }
 
     class Controller {
@@ -81,7 +82,11 @@ classDiagram
     }
 
     class TakeoffMode {
-
+        +altitude: float
+        +runway: Waypoint | None
+        +rotated: bool
+        +start()
+        +at_altitude() bool
     }
 
     class LandingMode {
@@ -120,6 +125,8 @@ scope:
     - engines (on)
  - maintain centerline
  - rotate at vr
+
+MVP: the runway is the line through where the aircraft sits along its heading when `start()` is called (stored as a `Waypoint`). `start()` activates engines and releases brakes. On the ground it holds current pitch; from `1.1 * stall_speed` it holds `CLIMB_PITCH`, wings level, `Speed` targets `1.3 * stall_speed`. `Centerline` (angle layer) turns cross-track and heading error into `yaw_rate` while on the ground; airborne `yaw_rate` stays `None` and `YawDamper` damps to 0. Not done yet: flaps, gear retraction.
 
 ## `WaypointMode`
 handles flight from when we reach the set altitude

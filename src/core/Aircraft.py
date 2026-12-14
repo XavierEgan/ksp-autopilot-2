@@ -21,6 +21,7 @@ class TunedControllers(ABC):
     pitch_rate_pid: PID | ScaledPID
     roll_rate_pid: PID | ScaledPID
     yaw_damper_pid: PID | ScaledPID
+    centerline_pid: PID | ScaledPID
 
     pitch_angle_pid: PID | ScaledPID
     bank_angle_pid: PID | ScaledPID
