@@ -12,6 +12,9 @@ from core.TelemetryProvider import TelemetryFrame
 class DesiredState:
     waypoint: Waypoint
 
+    heading: float | None = None
+    altitude: float | None = None
+
     pitch_angle: float | None = None
     bank_angle: float | None = None
 

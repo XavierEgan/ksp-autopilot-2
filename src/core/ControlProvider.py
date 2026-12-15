@@ -28,3 +28,9 @@ class ControlProvider(ABC):
 
     @abstractmethod
     def retract_airbrakes(self) -> None: pass
+
+    @abstractmethod
+    def deploy_flaps(self) -> None: pass
+
+    @abstractmethod
+    def retract_flaps(self) -> None: pass

@@ -28,8 +28,7 @@ class KRPCControlProvider(ControlProvider):
 
     @override
     def activate_engines(self) -> None:
-        for engine in self.vessel.parts.engines:
-            engine.active = True
+        _ = self.vessel.control.activate_next_stage()
 
     @override
     def deploy_gear(self) -> None:
@@ -46,3 +45,11 @@ class KRPCControlProvider(ControlProvider):
     @override
     def retract_airbrakes(self) -> None:
         self.vessel.control.brakes = False
+
+    @override
+    def deploy_flaps(self) -> None:
+        self.vessel.control.set_action_group(1, True)
+
+    @override
+    def retract_flaps(self) -> None:
+        self.vessel.control.set_action_group(1, False)

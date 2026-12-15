@@ -7,6 +7,7 @@ from core.TelemetryProvider import TelemetryFrame
 
 MAX_GAIN_SCALE: float = 4
 D_FILTER_TAU: float = 0.08
+AOA_FILTER_TAU: float = 2.5
 ZN_RULES: dict[str, tuple[float, float, float]] = {"pid": (0.6, 2.0, 0.125), "pi": (0.45, 1.2, 0.0)}
 
 
